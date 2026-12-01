@@ -483,7 +483,7 @@ Each effect has a `type` mapping to a TypeDataModel in `modules/active-effects/`
 
 **Dual representation (Challenge/Journey)**: `system.tags` string is canonical in edit mode, ActiveEffects in play mode. `TagStringSyncMixin` synchronizes on mode switch.
 
-**Addon items**: `syncAddonEffects` parses addon `system.tags`, creates effects flagged with `flags.litmv2.addonId`. `resyncAddonEffects` deletes and recreates on update.
+**Addon items**: `syncAddonEffects` parses addon `system.tags`, creates effects flagged with `flags.litmv2.addonId`. `resyncAddonEffects` converges them onto the tags when the addon's `system.tags` changes, and only then: the addon also stores its limits' state, written during play.
 
 **Addon limits** are tracked like the Challenge's own. `system.limits` stays the Challenge's stored list; `system.allLimits` adds the limits only an addon brings, and that is what the sidebar, the limit picker and the recalc read. Their state (value, `advanced`, `hidden`) is stored on the embedded addon item: `setLimits` routes each entry to its store, `removeLimit` deletes one. A label the Challenge already has stays the Challenge's limit, at the higher max (`getEffectiveMax`).
 
