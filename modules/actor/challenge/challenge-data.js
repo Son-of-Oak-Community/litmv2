@@ -1,5 +1,9 @@
 import { startsHiddenOn } from "../../active-effects/effect-queries.js";
-import { syncTagStringEffects } from "../../item/action/tag-string.js";
+import {
+	liveTagString,
+	syncTagStringEffects,
+} from "../../item/action/tag-string.js";
+import { ACTOR_TAG_TYPES } from "../../system/config.js";
 import { advanceLimitIn } from "../mixins/actor-limits.js";
 import { EffectTagsMixin } from "../mixins/effect-tags-mixin.js";
 import { LimitsMixin } from "../mixins/limits-mixin.js";
@@ -230,6 +234,36 @@ export class ChallengeData extends LimitsMixin(
 			name: a.name,
 			ratingBonus: a.system.ratingBonus,
 		}));
+	}
+
+	/**
+	 * The tag string a play view renders. `derivedTags` is the tags as written;
+	 * here each addon's part follows the effects it was synced into, since
+	 * nothing rewrites an addon's string as play goes on: a tag play removed is
+	 * gone and a status shows its tier now. An addon's tags always sync when it
+	 * is added or its tags change, so one with no effect was removed.
+	 *
+	 * The Challenge's own string is rendered as it stands: a global hook keeps
+	 * it in step with its effects (`mirrorTagEffectsIntoString`), and it can
+	 * hold a tag typed in Edit mode and not yet synced, which has no effect to
+	 * read. And a Challenge with no tag effects at all is not in play yet:
+	 * everything shows as written.
+	 * @returns {string}
+	 */
+	get playTags() {
+		const effects = (this.parent?.effects ?? []).filter((e) =>
+			ACTOR_TAG_TYPES.has(e.type),
+		);
+		const addons = this.#addons;
+		const parts = effects.length
+			? addons.map((addon) =>
+					liveTagString(
+						addon.system.tags,
+						effects.filter((e) => e.getFlag("litmv2", "addonId") === addon.id),
+					),
+				)
+			: addons.map((addon) => addon.system.tags);
+		return [this.tags, ...parts].filter(Boolean).join(" ");
 	}
 
 	/** @returns {Item[]} This Challenge's addon items. */

@@ -80,7 +80,7 @@ export async function renderChallenge(actor) {
 	const might =
 		(sys.derivedMight ?? sys.might)?.filter((m) => m.description) ?? [];
 	const displayTags = playerVisibleTagString(
-		sys.derivedTags || sys.tags,
+		sys.playTags ?? sys.derivedTags ?? sys.tags,
 		actor,
 		{
 			limits: allLimits,

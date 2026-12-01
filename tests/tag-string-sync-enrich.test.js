@@ -48,6 +48,40 @@ describe("TagStringSyncMixin#_enrichTagString", () => {
 		expect(options).toBeUndefined();
 	});
 
+	// A Journey's tag removed in play while its sheet was closed is still in the
+	// string; so is one typed and never synced. A player reads neither.
+	it("drops a tag with no effect behind it for a player", async () => {
+		const { text } = await sheet(false)._enrichTagString({
+			playTags: "[fog] [removed] [gone-2] [-weak] [storm:3]",
+			limits,
+		});
+		expect(text).toBe("[fog] [-weak] [storm:3]");
+	});
+
+	it("keeps a tag with no effect behind it for the Narrator", async () => {
+		game.user.isGM = true;
+		const { text } = await sheet(false)._enrichTagString({
+			playTags: "[fog] [typed-not-synced]",
+			limits,
+		});
+		expect(text).toBe("[fog] [typed-not-synced]");
+	});
+
+	// The mark tells the Narrator what the table can't see; a chip with no
+	// effect behind it is one of those.
+	it("marks a tag with no effect behind it for the Narrator", async () => {
+		game.user.isGM = true;
+		const { options } = await sheet(false)._enrichTagString({
+			playTags: "[fog] [typed-not-synced] [gone-2] [-weak]",
+			limits: [],
+		});
+		expect([...options.hiddenTagKeys].sort()).toEqual([
+			"status:gone",
+			"status:lost",
+			"story:typed-not-synced",
+		]);
+	});
+
 	it("keeps everything for the Narrator and marks what players can't see", async () => {
 		game.user.isGM = true;
 		const { text, options } = await sheet(false)._enrichTagString({

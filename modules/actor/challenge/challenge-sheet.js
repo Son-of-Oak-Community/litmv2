@@ -100,9 +100,9 @@ export class ChallengeSheet extends TagStringSyncMixin(LitmActorSheet) {
 		if (limitedView) return this.#prepareLimitedContext(context);
 
 		const enriched = await this._enrichFields("description", "specialFeatures");
-		// Play mode renders the derived string, addon tags included.
+		// Play mode renders addon tags too, as play has left them.
 		enriched.tags = await this._enrichTagString({
-			playTags: sys.derivedTags || sys.tags,
+			playTags: sys.playTags,
 			editTags: sys.tags,
 			limits: sys.derivedLimits ?? sys.limits ?? [],
 		});

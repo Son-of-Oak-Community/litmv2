@@ -4,6 +4,12 @@ import {
 	plausibleFellowshipSeat,
 	readRollSeat,
 } from "../../apps/roll/roll-pipeline.js";
+import {
+	addToTagString,
+	removeFromTagString,
+	renameInTagString,
+	retierInTagString,
+} from "../../item/action/tag-string.js";
 import { error } from "../../logger.js";
 import {
 	findFellowshipTheme,
@@ -26,6 +32,7 @@ export function registerActorHooks() {
 	_validateEffectType();
 	_syncUiOnEffectChange();
 	_recalcLimitsOnStatusChange();
+	mirrorTagEffectsIntoString();
 	// First of the presence-flag hooks: the HUD strip and the seat-taken hook
 	// both read the Narrator's seat memory it keeps current.
 	guardFellowshipSeat();
@@ -292,6 +299,90 @@ function _recalcLimitsOnStatusChange() {
 		if (!("ownership" in (changes ?? {}))) return;
 		actor.system?.recalculateLimitValues?.()?.catch(console.error);
 	});
+}
+
+/** The tag-string markup kind each actor tag effect is written as. */
+const TAG_KIND_BY_EFFECT_TYPE = { story_tag: "story", status_tag: "status" };
+
+/**
+ * Tag-string rewrites queued per actor. A batch of effects fires one hook
+ * each; run one at a time, each reads the string the one before it wrote.
+ * @type {WeakMap<Actor, Promise>}
+ */
+const tagStringQueues = new WeakMap();
+
+/**
+ * A Challenge or a Journey keeps its tags twice: as ActiveEffects, which play
+ * changes, and as the `system.tags` string, which edit mode saves and play
+ * views render. Write every change to an own tag effect back into the string:
+ * a new one is appended, a status takes its tier now, a renamed one takes its
+ * new name, a deleted one is taken out.
+ *
+ * This used to live on the open sheet, so a change made from the sidebar, the
+ * token HUD or a chat card while the sheet was closed never reached the
+ * string: the sheet then showed the tags as written, and leaving edit mode
+ * undid the change. Each rewrite is a no-op when the string already says so,
+ * which is what keeps the sheet's own string -> effects sync from looping.
+ *
+ * Runs once, on the client of the user who made the change. An addon's
+ * effects belong to the addon's string, not the actor's (see
+ * `ChallengeData#playTags`).
+ */
+export function mirrorTagEffectsIntoString() {
+	const mirror = (effect, userId, rewrite) => {
+		if (userId !== game.userId) return;
+		const actor = effect.parent;
+		if (actor?.documentName !== "Actor" || actor.pack || !actor.isOwner) return;
+		if (typeof actor.system?.syncEffectsFromTagString !== "function") return;
+		const kind = TAG_KIND_BY_EFFECT_TYPE[effect.type];
+		if (!kind || effect.getFlag("litmv2", "addonId")) return;
+		const turn = (tagStringQueues.get(actor) ?? Promise.resolve()).then(() => {
+			const current = actor.system.tags || "";
+			const next = rewrite(current, kind);
+			if (next !== current) return actor.update({ "system.tags": next });
+		});
+		tagStringQueues.set(actor, turn.catch(console.error));
+	};
+
+	Hooks.on("createActiveEffect", (effect, _options, userId) =>
+		mirror(effect, userId, (text, kind) =>
+			addToTagString(
+				text,
+				kind,
+				effect.name,
+				effect.system.toTagString(effect.name),
+			),
+		),
+	);
+	// The update hook has only the new name; remember the old one for it.
+	// One update can carry many effects and they share one `options`, so the
+	// old names are kept per effect id.
+	Hooks.on("preUpdateActiveEffect", (effect, changes, options) => {
+		if (!("name" in (changes ?? {})) || changes.name === effect.name) return;
+		if (!TAG_KIND_BY_EFFECT_TYPE[effect.type]) return;
+		options.litmv2PreviousNames ??= {};
+		options.litmv2PreviousNames[effect.id] = effect.name;
+	});
+	Hooks.on("updateActiveEffect", (effect, _changes, options, userId) =>
+		mirror(effect, userId, (text, kind) => {
+			const previousName = options?.litmv2PreviousNames?.[effect.id];
+			const renamed = previousName
+				? renameInTagString(text, kind, previousName, effect.name)
+				: text;
+			return kind === "status"
+				? retierInTagString(
+						renamed,
+						effect.name,
+						effect.system?.currentTier ?? 0,
+					)
+				: renamed;
+		}),
+	);
+	Hooks.on("deleteActiveEffect", (effect, _options, userId) =>
+		mirror(effect, userId, (text, kind) =>
+			removeFromTagString(text, kind, effect.name),
+		),
+	);
 }
 
 const HERO_ITEM_LIMITS = {
