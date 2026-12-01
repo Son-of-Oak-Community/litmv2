@@ -41,6 +41,9 @@ import {
 } from "../../active-effects/status-tag-data.js";
 import { ACTOR_TAG_TYPES, makeTagStringRe } from "../../system/config.js";
 
+/** The tag-string markup kind each actor tag effect is written as. */
+const TAG_KIND_BY_EFFECT_TYPE = { story_tag: "story", status_tag: "status" };
+
 /** The world-configurable tag regex, falling back to the built-in source. */
 function tagStringRe() {
 	return globalThis.CONFIG?.litmv2?.tagStringRe ?? makeTagStringRe();
@@ -106,12 +109,15 @@ export function tagKey(c) {
  * Keys (`tagKey`) of the tag-string markup on `actor` that players can't see:
  * each story tag or status the Narrator hid, unless a visible effect carries
  * the same name, and each limit in `limits` not revealed (`hidden !== false`).
+ * With `text`, also each story tag or status written there that no visible
+ * effect carries: one removed in play or never brought into it, which a
+ * player does not get either (see `playerVisibleTagString`).
  * @param {Actor|null} actor
- * @param {{limits?: object[]}} [options]
+ * @param {{limits?: object[], text?: string}} [options]
  * @returns {Set<string>}
  */
-export function hiddenTagKeys(actor, { limits = [] } = {}) {
-	const kindOf = { story_tag: "story", status_tag: "status" };
+export function hiddenTagKeys(actor, { limits = [], text = "" } = {}) {
+	const kindOf = TAG_KIND_BY_EFFECT_TYPE;
 	const hidden = new Set();
 	const shown = new Set();
 	for (const e of actor?.allApplicableEffects?.() ?? []) {
@@ -125,6 +131,13 @@ export function hiddenTagKeys(actor, { limits = [] } = {}) {
 		if (limit?.hidden === false || !limit?.label) continue;
 		hidden.add(tagKey({ kind: "limit", name: limit.label }));
 	}
+	if (text) {
+		rewriteTagString(text, (token, c) => {
+			const backed = c.kind === "story" || c.kind === "status";
+			if (backed && !shown.has(tagKey(c))) hidden.add(tagKey(c));
+			return token;
+		});
+	}
 	return hidden;
 }
 
@@ -132,10 +145,13 @@ export function hiddenTagKeys(actor, { limits = [] } = {}) {
  * A tag string as a player may see it. Tag strings (a Challenge's or a
  * Journey's `tags`) are a second copy of what the effects hold, so every
  * story tag or status the Narrator hid on `actor` would otherwise show there
- * by name. For a non-GM this drops the markup of each hidden effect, and of
- * each limit in `limits` not revealed to players (`hidden !== false`, the
- * same rule as the limited view). Weakness markup has no effect behind it and
- * is kept. A name a visible effect also carries is kept.
+ * by name. For a non-GM a story tag or status is kept only when a visible
+ * effect on `actor` carries its name: a hidden one is dropped, and so is one
+ * with no effect behind it, which was removed in play or never brought into
+ * it, and either way nothing says a player may read it. Each limit in
+ * `limits` not revealed to players (`hidden !== false`, the same rule as the
+ * limited view) is dropped too. Weakness markup has no effect behind it and
+ * is kept.
  * @param {string} text
  * @param {Actor|null} actor  Whose effects decide what is hidden
  * @param {{limits?: object[]}} [options]
@@ -143,11 +159,110 @@ export function hiddenTagKeys(actor, { limits = [] } = {}) {
  */
 export function playerVisibleTagString(text, actor, { limits = [] } = {}) {
 	if (!text || globalThis.game?.user?.isGM) return text ?? "";
-	const hidden = hiddenTagKeys(actor, { limits });
-	if (!hidden.size) return text;
-	return tidyTagString(
-		rewriteTagString(text, (token, c) => (hidden.has(tagKey(c)) ? "" : token)),
+	const hidden = hiddenTagKeys(actor, { limits, text });
+	let removed = false;
+	const rewritten = rewriteTagString(text, (token, c) => {
+		if (!hidden.has(tagKey(c))) return token;
+		removed = true;
+		return "";
+	});
+
+	// A name the markup cannot hold (a digit: "room 2") is in the string as
+	// bracketed text, not as a token, so the pass above never sees it. The
+	// same rule: kept only when a visible effect carries that name.
+	const visibleNames = new Set();
+	for (const e of actor?.allApplicableEffects?.() ?? []) {
+		if (TAG_KIND_BY_EFFECT_TYPE[e.type] && !e.system?.isHidden)
+			visibleNames.add(e.name.trim().toLowerCase());
+	}
+	const tokenRe = tagStringRe();
+	const whole = new RegExp(
+		`^(?:${tokenRe.source})$`,
+		tokenRe.flags.replace("g", ""),
 	);
+	const filtered = rewritten.replace(
+		/\[([^[\]]+)\]/g,
+		(bracketed, inner, offset, source) => {
+			if (whole.test(bracketed)) return bracketed;
+			// Not a tag at all: a content link or enricher (`@UUID[...]`,
+			// `@action[...]`) or an inline roll (`[[/r 2d6]]`).
+			const before = source[offset - 1] ?? "";
+			const after = source[offset + bracketed.length] ?? "";
+			if (/[\w[]/.test(before) || after === "]") return bracketed;
+			const name = inner
+				.replace(/(?:!|-\d*)$/, "")
+				.trim()
+				.toLowerCase();
+			if (visibleNames.has(name)) return bracketed;
+			removed = true;
+			return "";
+		},
+	);
+	return removed ? tidyTagString(filtered) : filtered;
+}
+
+/**
+ * Add a story tag or a status to a tag string, unless the string already
+ * names it. Other markup of the same name (a limit, a weakness, the other
+ * kind) does not count as naming it.
+ * @param {string} text
+ * @param {"story"|"status"} kind
+ * @param {string} name   Matched case-insensitively
+ * @param {string} token  The markup to append, as `toTagString` writes it
+ * @returns {string} The string with the token appended, or `text` itself
+ *   when it is already there
+ */
+export function addToTagString(text, kind, name, token) {
+	const current = text ?? "";
+	const key = tagKey({ kind, name });
+	let present = false;
+	rewriteTagString(current, (found, c) => {
+		if (tagKey(c) === key) present = true;
+		return found;
+	});
+	// A name the markup cannot hold is only ever there as its literal text.
+	if (present || current.includes(token)) return current;
+	return current.length ? `${current}, ${token}` : token;
+}
+
+/**
+ * A tag string as play has left it, for a string nothing rewrites as play
+ * goes on (an addon's): each story tag or status is read off `effects`, the
+ * ones that string was synced into. One with no effect left was removed and
+ * is dropped, and a status shows the tier marked now. Limit and weakness
+ * markup has no effect behind it and is kept.
+ *
+ * Only for a string whose every tag is known to have been synced. A token
+ * that was typed and not yet synced has no effect either, and would be
+ * dropped as if removed.
+ * @param {string} text
+ * @param {Iterable<ActiveEffect>} effects
+ * @returns {string}
+ */
+export function liveTagString(text, effects) {
+	if (!text) return text ?? "";
+	const live = new Map();
+	for (const e of effects ?? []) {
+		const kind = TAG_KIND_BY_EFFECT_TYPE[e.type];
+		if (!kind) continue;
+		const key = tagKey({ kind, name: e.name });
+		if (!live.has(key)) live.set(key, e);
+	}
+
+	let removed = false;
+	const rewritten = rewriteTagString(text, (token, c) => {
+		if (!(c.kind === "story" || c.kind === "status")) return token;
+		const effect = live.get(tagKey(c));
+		if (!effect) {
+			removed = true;
+			return "";
+		}
+		const tier = effect.system?.currentTier;
+		if (c.kind === "status" && Number.isFinite(tier) && tier !== c.tier)
+			return `[${c.name}-${tier > 0 ? tier : ""}]`;
+		return token;
+	});
+	return removed ? tidyTagString(rewritten) : rewritten;
 }
 
 /**
@@ -203,6 +318,28 @@ export function retierInTagString(text, name, tier) {
 		if (done || tagKey(c) !== key) return token;
 		done = true;
 		return `[${c.name}-${tier > 0 ? tier : ""}]`;
+	});
+}
+
+/**
+ * Rename a story tag or a status in a tag string, every copy of it, keeping
+ * each token's tier or single-use mark. A name the markup cannot hold (a
+ * digit) is written the way such a name is appended: as its literal text.
+ * @param {string} text
+ * @param {"story"|"status"} kind
+ * @param {string} name     The name it had; matched case-insensitively
+ * @param {string} newName  The name it has now
+ * @returns {string} The rewritten string, or `text` itself when the tag is
+ *   not in it
+ */
+export function renameInTagString(text, kind, name, newName) {
+	if (!text) return text ?? "";
+	const key = tagKey({ kind, name });
+	return rewriteTagString(text, (token, c) => {
+		if (tagKey(c) !== key) return token;
+		return kind === "status"
+			? `[${newName}-${c.value ?? ""}]`
+			: `[${newName}${c.isSingleUse ? "!" : ""}]`;
 	});
 }
 

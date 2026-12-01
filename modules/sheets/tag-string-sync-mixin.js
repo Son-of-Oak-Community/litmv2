@@ -1,38 +1,28 @@
 import {
 	hiddenTagKeys,
 	playerVisibleTagString,
-	removeFromTagString,
-	retierInTagString,
 } from "../item/action/tag-string.js";
 import { ACTOR_TAG_TYPES } from "../system/config.js";
 import { enrichPlainText } from "../utils.js";
 
-/** The tag-string markup kind each actor tag effect is written as. */
-const TAG_KIND_BY_EFFECT_TYPE = { story_tag: "story", status_tag: "status" };
-
 /**
- * Mixin that adds bidirectional tag-string ↔ ActiveEffect synchronisation.
- * Shared by ChallengeSheet and JourneySheet, both of which store a `system.tags`
- * string that is the canonical representation in edit mode, while ActiveEffects
- * are the canonical representation in play mode.
+ * Mixin for the sheets of actors that keep a `system.tags` string beside
+ * their tag effects: ChallengeSheet and JourneySheet. The string is the
+ * canonical representation in edit mode, the ActiveEffects in play mode.
  *
- * **Hook lifetime contract:** The mixin registers three global ActiveEffect
- * listeners in `_onFirstRender` and removes them in `_onClose`. Both `#hookIds`
- * and `#syncing` are true private fields (declared via `#`) so subclasses
- * cannot accidentally shadow them — if a subclass overrides `_onFirstRender`
- * or `_onClose`, it MUST call `super` so registration and cleanup stay paired.
- * Failing to call super on either side leaks listeners that close over a
- * stale `this.document`.
+ * This mixin owns the string -> effects direction: on first render and on
+ * leaving edit mode. The other direction (an effect created, re-tiered or
+ * deleted in play is written back into the string) is a global hook,
+ * `mirrorTagEffectsIntoString` in actor-hooks.js, so it also runs while no
+ * sheet is open.
  *
  * @param {typeof LitmActorSheet} Base
  * @returns {typeof LitmActorSheet}
  */
 export function TagStringSyncMixin(Base) {
 	return class extends Base {
-		/** Flag to prevent hook feedback loops during effect sync. */
+		/** Guards the first-render sync against a mode switch already syncing. */
 		#syncing = false;
-		/** Hook IDs returned by Hooks.on, indexed by event name. */
-		#hookIds = null;
 
 		/* -------------------------------------------- */
 		/*  Tag String ↔ Effects                        */
@@ -57,7 +47,12 @@ export function TagStringSyncMixin(Base) {
 					: editTags || "",
 				this.document,
 				isPlay && game.user.isGM
-					? { hiddenTagKeys: hiddenTagKeys(this.document, { limits }) }
+					? {
+							hiddenTagKeys: hiddenTagKeys(this.document, {
+								limits,
+								text: playTags || "",
+							}),
+						}
 					: undefined,
 			);
 		}
@@ -77,7 +72,7 @@ export function TagStringSyncMixin(Base) {
 		}
 
 		/* -------------------------------------------- */
-		/*  External Effect Hooks                       */
+		/*  First Render                                */
 		/* -------------------------------------------- */
 
 		/**
@@ -125,58 +120,6 @@ export function TagStringSyncMixin(Base) {
 					);
 				});
 			}
-			this.#hookIds = {
-				create: Hooks.on("createActiveEffect", (effect) => {
-					if (effect.parent !== this.document) return;
-					if (this.#syncing) return;
-					if (!this.document.isOwner) return;
-					if (!ACTOR_TAG_TYPES.has(effect.type)) return;
-					if (effect.getFlag("litmv2", "addonId")) return;
-					const tag = effect.system.toTagString(effect.name);
-					const current = this.system.tags || "";
-					const separator = current.length ? ", " : "";
-					this.document.update({
-						"system.tags": current + separator + tag,
-					});
-				}),
-				update: Hooks.on("updateActiveEffect", (effect) => {
-					if (effect.parent !== this.document) return;
-					if (this.#syncing) return;
-					if (!this.document.isOwner) return;
-					if (effect.type !== "status_tag") return;
-					const current = this.system.tags || "";
-					const tags = retierInTagString(
-						current,
-						effect.name,
-						effect.system?.currentTier ?? 0,
-					);
-					if (tags !== current) this.document.update({ "system.tags": tags });
-				}),
-				delete: Hooks.on("deleteActiveEffect", (effect) => {
-					if (effect.parent !== this.document) return;
-					if (this.#syncing) return;
-					if (!this.document.isOwner) return;
-					if (!ACTOR_TAG_TYPES.has(effect.type)) return;
-					if (effect.getFlag("litmv2", "addonId")) return;
-					const current = this.system.tags || "";
-					const tags = removeFromTagString(
-						current,
-						TAG_KIND_BY_EFFECT_TYPE[effect.type],
-						effect.name,
-					);
-					if (tags !== current) this.document.update({ "system.tags": tags });
-				}),
-			};
-		}
-
-		/** @override */
-		_onClose(options) {
-			if (this.#hookIds) {
-				Hooks.off("createActiveEffect", this.#hookIds.create);
-				Hooks.off("updateActiveEffect", this.#hookIds.update);
-				Hooks.off("deleteActiveEffect", this.#hookIds.delete);
-			}
-			return super._onClose(options);
 		}
 
 		/* -------------------------------------------- */
