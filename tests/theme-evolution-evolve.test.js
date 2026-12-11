@@ -173,11 +173,11 @@ describe("Evolve: the theme carries on", () => {
 		expect(actor.update).toHaveBeenCalledWith({ "system.promise": 2 });
 	});
 
-	it("needs no weakness tag and no Quest, unlike a new theme", async () => {
+	it("needs no weakness tag, unlike a new theme", async () => {
 		const theme = fakeTheme();
 		const { wizard } = wizardOn(theme);
 
-		await confirm(wizard, evolveForm({ quest: "", weakness: "" }));
+		await confirm(wizard, evolveForm({ weakness: "" }));
 
 		expect(ui.notifications.warn).not.toHaveBeenCalled();
 		expect(theme.update).toHaveBeenCalledTimes(1);
@@ -434,6 +434,16 @@ describe("Evolve: what it refuses", () => {
 		refused(
 			evolveForm({ name: "WANDERER" }),
 			"LITM.Ui.evolution_title_must_change",
+		));
+
+	// p.190: Evolve revises the theme's Quest.
+	it("a blank Quest", () =>
+		refused(evolveForm({ quest: "  " }), "LITM.Ui.evolution_quest_required"));
+
+	it("the Quest it already has, whatever its case", () =>
+		refused(
+			evolveForm({ quest: " OLD QUEST " }),
+			"LITM.Ui.evolution_quest_must_change",
 		));
 
 	it("the same themebook and the same Might", () =>
