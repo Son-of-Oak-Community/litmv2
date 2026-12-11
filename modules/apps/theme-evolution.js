@@ -850,10 +850,11 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 			milestoneFull &&
 			otherThemes.length > 0;
 
-		const modeOptions = [
-			{ value: "evolve", label: t("LITM.Ui.evolve_theme") },
-			{ value: "replace", label: t("LITM.Ui.replace_theme") },
-		];
+		// Replace is the Abandon path (p.190): offered only once Abandon is full.
+		const modeOptions = [{ value: "evolve", label: t("LITM.Ui.evolve_theme") }];
+		if (abandonFull) {
+			modeOptions.push({ value: "replace", label: t("LITM.Ui.replace_theme") });
+		}
 		if (expandAvailable) {
 			modeOptions.push({ value: "expand", label: t("LITM.Ui.expand_theme") });
 		}
