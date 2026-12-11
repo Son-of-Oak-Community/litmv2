@@ -675,6 +675,7 @@
 			"evolution_promise_pending_tooltip": "Дополнительное Обещание ожидает. Запишите текущий Момент Свершения на этом листе, чтобы применить его.",
 			"evolution_promise_reaches_mof": "Это достигает Момента Свершения.",
 			"evolution_quest_required": "Новой теме нужен Квест.",
+			"evolution_quest_must_change": "Перепишите Квест, чтобы он подходил развитой теме.",
 			"evolution_replaced_notification": "Герой {actor} заменил свою тему на {theme}.",
 			"evolution_target_missing": "Развиваемая тема больше недоступна.",
 			"evolution_title_must_change": "Новый титульный тег должен отличаться от текущего.",

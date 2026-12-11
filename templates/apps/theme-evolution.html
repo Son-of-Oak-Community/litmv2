@@ -41,7 +41,7 @@
 			</label>
 			{{/each}}
 		</div>
-		<p class="hint">{{localize "LITM.Ui.evolution_path_hint"}}</p>
+		{{#if showModeSelect}}<p class="hint">{{localize "LITM.Ui.evolution_path_hint"}}</p>{{/if}}
 	</fieldset>
 	{{else}}
 	<input type="hidden" name="mode" value="{{defaultMode}}" />
