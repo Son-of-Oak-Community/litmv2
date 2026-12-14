@@ -151,7 +151,7 @@ function buildReflectTargets(actor, isSojourn) {
 function buildActivityRows(
 	heroState,
 	periodCount,
-	{ statusEffects, scratchedRecoverable, reflectTargets },
+	{ statusEffects, scratchedRecoverable, reflectTargets, appliedPeriods = [] },
 ) {
 	const claimed = new Set(
 		heroState.activities
@@ -171,7 +171,10 @@ function buildActivityRows(
 		// Once-per-scene gating: the current activity is always allowed
 		// (so the player can re-select it after clearing). Others are
 		// allowed only if no other period in this hero's plan claims them.
-		const canRest = act.activity === "rest" || !claimed.has("rest");
+		// A period the camp has moved past can't take a Rest any more.
+		const canRest =
+			act.activity === "rest" ||
+			(!claimed.has("rest") && !appliedPeriods.includes(ix));
 		const canReflect = act.activity === "reflect" || !claimed.has("reflect");
 		return {
 			index: ix,
@@ -180,6 +183,8 @@ function buildActivityRows(
 			isReflect: act.activity === "reflect",
 			isCampAction: act.activity === "campAction",
 			campActionDone: !!act.campActionDone,
+			// Its Rest is in effect; the activity and the Rest are read-only.
+			applied: appliedPeriods.includes(ix),
 			canRest,
 			canReflect,
 			canCampAction: true,
@@ -291,7 +296,13 @@ function buildQualityTimeContext(
 	};
 }
 
-function buildHeroContext(actor, heroState, allHeroes, isSojourn) {
+function buildHeroContext(
+	actor,
+	heroState,
+	allHeroes,
+	isSojourn,
+	appliedPeriods,
+) {
 	const buckets = partitionCampingEffects(actor);
 	const backpackTags = buildBackpackPills(actor, heroState);
 	const activeBackpackTags = backpackTags.filter(
@@ -302,6 +313,7 @@ function buildHeroContext(actor, heroState, allHeroes, isSojourn) {
 	const activities = buildActivityRows(heroState, periodCount, {
 		...buckets,
 		reflectTargets,
+		appliedPeriods,
 	});
 	const qualityTime = buildQualityTimeContext(
 		actor,
@@ -349,6 +361,7 @@ export function buildContext(state) {
 			ensureHeroState(live, actor.id),
 			allHeroes,
 			live.type === "sojourn",
+			live.appliedPeriods ?? [],
 		),
 	);
 	const placeOfStay = buildPlaceOfStayContext(live);

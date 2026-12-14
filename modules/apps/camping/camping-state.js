@@ -60,6 +60,16 @@ export function defaultCampingState() {
 			createdCampsiteEffectIds: [],
 		},
 		heroStates: {},
+		// Period indices (0-2) whose Rest was applied when the camp moved past
+		// them, so later periods can use what it restored. Reflect waits for
+		// Pack Up, which skips these Rests and reads their recap back from
+		// `appliedRecap`.
+		appliedPeriods: [],
+		// Recap stage heroes per applied period ("period1"...), stored at apply
+		// time: the effects they describe are changed or gone by Pack Up.
+		appliedRecap: {},
+		// What those Rests changed, for Cancel to put back (`snapshotRest`).
+		restUndo: [],
 	};
 }
 
@@ -359,14 +369,47 @@ export function isLockedByReady(state, key, payload) {
 	return !!state.heroStates?.[payload.heroId]?.ready;
 }
 
+// Ops that change what an applied period does: its activity and its Rest.
+// Reflect waits for Pack Up, and nothing of a camp action is applied, so
+// their picks and text stay open.
+const PERIOD_CHOICE_OPS = new Set([
+	"activity",
+	"rest-choice",
+	"rest-tier-delta",
+	"rest-recover",
+]);
+
 /**
- * True when an op would let a player change a camp action they already
- * rolled. The Narrator may.
+ * True when an op would change a period whose Rest is already applied (for
+ * everyone, the Narrator included: only Cancel puts it back), or would let a
+ * player change a camp action they already rolled.
  */
 export function isLockedByPeriod(state, key, payload, byGM = false) {
-	if (key !== "activity" || byGM || !payload?.heroId) return false;
+	const applied = state.appliedPeriods ?? [];
+	if (key === "third-period") return applied.includes(2);
+	if (!PERIOD_CHOICE_OPS.has(key) || !payload?.heroId) return false;
 	const slot = state.heroStates?.[payload.heroId]?.activities?.[payload.period];
-	return !!slot?.campActionDone;
+	if (applied.includes(payload.period)) {
+		// Only a Rest is applied on the way: a late Reflect or camp action can
+		// still be picked, but a Rest can be neither changed nor added.
+		if (key !== "activity") return true;
+		if (slot?.activity === "rest" || payload.activity === "rest") return true;
+	}
+	return key === "activity" && !byGM && !!slot?.campActionDone;
+}
+
+/**
+ * Period indices the camp has moved past and not yet applied, in order:
+ * those whose step comes before the active step.
+ */
+export function periodsToApply(state) {
+	const order = stepOrder(state);
+	const at = order.indexOf(state.activeStep);
+	const applied = state.appliedPeriods ?? [];
+	return [0, 1, 2].filter((p) => {
+		const ix = order.indexOf(`period${p + 1}`);
+		return ix !== -1 && ix < at && !applied.includes(p);
+	});
 }
 
 /**

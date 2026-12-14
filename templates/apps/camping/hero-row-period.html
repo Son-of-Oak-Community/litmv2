@@ -13,8 +13,8 @@
 			{{#if isReflect}}<i class="fa-solid fa-book-open" aria-hidden="true"></i> {{localize "LITM.Ui.camping_reflect"}}{{/if}}
 			{{#if isCampAction}}<i class="fa-solid fa-fire" aria-hidden="true"></i> {{localize "LITM.Ui.camping_camp_action"}}{{/if}}
 		</span>
-		{{!-- A rolled camp action is the Narrator's to undo. --}}
-		{{#if (and ../hero.canEdit (or @root.isGM (not campActionDone)))}}
+		{{!-- An applied Rest is settled; a rolled camp action is the Narrator's to undo. --}}
+		{{#if (and ../hero.canEdit (not (and applied isRest)) (or @root.isGM (not campActionDone)))}}
 		<button type="button" class="litm-camping-scene__period-clear"
 			data-action="set-activity" data-hero-id="{{../hero.id}}" data-period="{{index}}" data-activity="{{activity}}"
 			aria-label="{{localize 'LITM.Ui.camping_change'}}"
@@ -56,7 +56,12 @@
 	{{/if}}
 	{{/unless}}
 	{{#if isRest}}
+	{{#if applied}}
+	{{!-- The live panel would read the already-changed tags; the recap at Pack Up lists what happened. --}}
+	<p class="hint">{{localize "LITM.Ui.camping_period_applied"}}</p>
+	{{else}}
 		{{> "systems/litmv2/templates/apps/camping/hero-row-rest.html" activity=. hero=../hero}}
+	{{/if}}
 	{{/if}}
 	{{#if isReflect}}
 		{{> "systems/litmv2/templates/apps/camping/hero-row-reflect.html" activity=. hero=../hero}}

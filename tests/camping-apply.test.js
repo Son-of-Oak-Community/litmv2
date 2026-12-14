@@ -3,6 +3,8 @@ import {
 	applyOperations,
 	buildOperations,
 	parseCampsiteEntries,
+	snapshotRest,
+	undoRest,
 } from "../modules/apps/camping/camping-apply.js";
 import {
 	addThreatVignette,
@@ -1329,5 +1331,197 @@ describe("applyOperations — a nascent theme in camp", () => {
 		expect(theme.update).not.toHaveBeenCalledWith({
 			"system.improve.value": 3,
 		});
+	});
+});
+
+// Rules: a period's results carry into the next period, so the camp applies
+// each period's Rest as it moves past it. Reflect waits for Pack Up, so
+// Cancel can put back everything the camp changed on the way.
+describe("buildOperations — applying a period's Rest as the camp moves on", () => {
+	function restingHero() {
+		const status = fakeEffect({
+			name: "tired",
+			type: "status_tag",
+			system: { currentTier: 2 },
+		});
+		const theme = fakeItem({ type: "theme" });
+		theme.system = questSystem({ improve: 0 });
+		const hero = fakeActor({ effects: [status] });
+		hero.system = { themes: [{ theme }] };
+		const state = defaultCampingState();
+		setActivity(state, hero.id, 0, "rest");
+		setRestChoice(state, hero.id, 0, status.id, { action: "remove" });
+		setActivity(state, hero.id, 1, "reflect");
+		setReflectTarget(state, hero.id, 1, theme.id);
+		return { hero, status, state };
+	}
+
+	it("builds only the Rest of the named periods", () => {
+		const { hero, status, state } = restingHero();
+		setBackpackKept(state, hero.id, "x", true);
+		const { operations, stageMap } = buildOperations(
+			state,
+			world({ heroes: [hero] }),
+			{ restPeriods: [0, 1] },
+		);
+		expect(operations.statusDeletes).toEqual([{ effect: status }]);
+		expect(operations.improves).toEqual([]);
+		expect(stageMap.period1.heroes[0].lines).toEqual([
+			{ kind: "status-cleared", name: "tired", tier: 2 },
+		]);
+		expect(stageMap.period2.heroes).toEqual([]);
+		expect(stageMap.packUp.heroes).toEqual([]);
+	});
+
+	it("skips an applied Rest at Pack Up, keeps its stored recap, still builds Reflect", () => {
+		const { hero, state } = restingHero();
+		const stored = { id: hero.id, name: "Hero", activity: "rest", lines: [] };
+		state.appliedPeriods = [0, 1];
+		state.appliedRecap = { period1: [stored] };
+		const { operations, recap } = buildOperations(
+			state,
+			world({ heroes: [hero] }),
+		);
+		expect(operations.statusDeletes).toEqual([]);
+		expect(operations.improves).toHaveLength(1);
+		expect(stage(recap, "period1").heroes).toEqual([stored]);
+		expect(stageLines(recap, "period2")[0]).toMatchObject({ kind: "reflect" });
+	});
+
+	it("builds at Pack Up the Rest of a Hero who joined after it was applied", () => {
+		const { hero, status, state } = restingHero();
+		state.appliedPeriods = [0];
+		state.appliedRecap = { period1: [] };
+		const { operations } = buildOperations(state, world({ heroes: [hero] }));
+		expect(operations.statusDeletes).toEqual([{ effect: status }]);
+	});
+});
+
+describe("snapshotRest / undoRest — Cancel puts a taken Rest back", () => {
+	const doc = (id, tiers, parent) => ({
+		id,
+		name: id,
+		uuid: `Effect.${id}`,
+		parent,
+		system: {
+			tiers,
+			isScratched: false,
+			calculateReduction: (n) =>
+				tiers.map((t, i) => (i >= tiers.length - n ? false : t)),
+		},
+		toObject() {
+			return { _id: id, name: id, system: { tiers: [...tiers] } };
+		},
+		update: vi.fn(async () => {}),
+	});
+
+	it("restores a reduced status, recreates a removed one, re-scratches a recovered tag", async () => {
+		const parent = {
+			uuid: "Actor.h",
+			effects: new Map(),
+			createEmbeddedDocuments: vi.fn(async () => []),
+		};
+		const reduced = doc("reduced", [true, true, true], parent);
+		const removed = doc("removed", [true, false], parent);
+		const tag = {
+			uuid: "Effect.tag",
+			name: "tag",
+			system: { isScratched: true },
+		};
+		const undo = snapshotRest({
+			statusReductions: [{ effect: reduced, amount: 1 }],
+			statusDeletes: [{ effect: removed }],
+			unscratches: [{ effect: tag }],
+		});
+		// Rest happened: reduced lost a tier, removed is gone, the tag recovered.
+		const after = {
+			...reduced,
+			system: { tiers: [true, true, false] },
+			update: vi.fn(async () => {}),
+		};
+		parent.effects.set("reduced", after);
+		const liveTag = {
+			system: { isScratched: false },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "Actor.h" ? parent : uuid === "Effect.tag" ? liveTag : null,
+		);
+
+		const skipped = await undoRest(undo);
+
+		expect(skipped).toEqual([]);
+		expect(after.update).toHaveBeenCalledWith({
+			"system.tiers": [true, true, true],
+		});
+		expect(parent.createEmbeddedDocuments).toHaveBeenCalledWith(
+			"ActiveEffect",
+			[{ _id: "removed", name: "removed", system: { tiers: [true, false] } }],
+			{ keepId: true },
+		);
+		expect(liveTag.update).toHaveBeenCalledWith({ "system.isScratched": true });
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	it("passes over a status the Rest never got to change", async () => {
+		const parent = {
+			uuid: "Actor.h",
+			effects: new Map(),
+			createEmbeddedDocuments: vi.fn(),
+		};
+		const status = doc("untouched", [true, true], parent);
+		const undo = snapshotRest({
+			statusReductions: [{ effect: status, amount: 1 }],
+			statusDeletes: [],
+			unscratches: [],
+		});
+		parent.effects.set("untouched", status);
+		foundry.utils.fromUuid.mockImplementation(async () => parent);
+
+		expect(await undoRest(undo)).toEqual([]);
+		expect(status.update).not.toHaveBeenCalled();
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	it("leaves a status that changed again after the Rest, and names it", async () => {
+		const parent = {
+			uuid: "Actor.h",
+			effects: new Map(),
+			createEmbeddedDocuments: vi.fn(),
+		};
+		const reduced = doc("worn", [true, true], parent);
+		const undo = snapshotRest({
+			statusReductions: [{ effect: reduced, amount: 1 }],
+			statusDeletes: [],
+			unscratches: [],
+		});
+		const changed = { system: { tiers: [true, true, true] }, update: vi.fn() };
+		parent.effects.set("worn", changed);
+		foundry.utils.fromUuid.mockImplementation(async () => parent);
+
+		expect(await undoRest(undo)).toEqual(["worn"]);
+		expect(changed.update).not.toHaveBeenCalled();
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	it("does not bring back a removed status whose name was given again since", async () => {
+		const parent = {
+			uuid: "Actor.h",
+			effects: new Map(),
+			createEmbeddedDocuments: vi.fn(),
+		};
+		const removed = doc("Exhausted", [true, true], parent);
+		const undo = snapshotRest({
+			statusReductions: [],
+			statusDeletes: [{ effect: removed }],
+			unscratches: [],
+		});
+		// A camp action gave the status again: same name, new id.
+		parent.effects.set("new", { type: "status_tag", name: "exhausted" });
+		foundry.utils.fromUuid.mockImplementation(async () => parent);
+
+		expect(await undoRest(undo)).toEqual(["Exhausted"]);
+		expect(parent.createEmbeddedDocuments).not.toHaveBeenCalled();
+		foundry.utils.fromUuid.mockReset();
 	});
 });

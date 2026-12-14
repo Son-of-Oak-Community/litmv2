@@ -391,6 +391,19 @@ or imported scene loses its `camping` flag (`preCreateScene`), since a second
 session sharing the campId would sweep the original's tags at Pack Up. Cancel
 on a begun camp asks the Narrator first; setup cancels silently.
 
+A period's Rest applies when the camp moves past it (the `active-step` op,
+`applyPassedPeriods`), not at Pack Up, so the next period can use what it
+restored. Reflect still waits for Pack Up: it marks tracks and can post
+"Choose Improvement" cards, which Cancel could not take back. The period is
+marked in `appliedPeriods` before anything changes, its recap stored in
+`appliedRecap` and what it changed in `restUndo` (`snapshotRest`); Pack Up
+skips that Rest (a Hero with no stored recap there joined later: theirs is
+built), and Cancel puts it back (`undoRest`), leaving any status that changed
+again since, or whose name was given again. An applied period's Rest is
+locked for everyone (`isLockedByPeriod`); a late Reflect or camp action can
+still be picked there. A timeline jump that passes a period holding a Rest
+asks first (`confirmSkippedRests`); Next never passes one.
+
 A camp action is its own roll type (`campAction`): Detailed (has Power),
 always moderated for players (`requiresRollApproval`), its half-Power spend
 too (`spendHalf` in the request; `executeRoll` opens the spend on approval),

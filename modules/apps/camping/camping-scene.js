@@ -18,6 +18,8 @@ import {
 	applyOperations,
 	buildOperations,
 	parseCampsiteEntries,
+	snapshotRest,
+	undoRest,
 } from "./camping-apply.js";
 import {
 	buildContext,
@@ -29,6 +31,7 @@ import {
 	defaultCampingState,
 	isLockedByPeriod,
 	isLockedByReady,
+	periodsToApply,
 	SETTERS,
 	sojournPowerBonus,
 	stepOrder,
@@ -143,8 +146,48 @@ async function applyOpOnGM(key, payload, scene = campScene(), byGM = true) {
 		if (!byGM && isLockedByReady(state, key, payload)) return;
 		if (isLockedByPeriod(state, key, payload, byGM)) return;
 		setter(state, payload);
+		if (key === "active-step") return applyPassedPeriods(scene, state);
 		await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
 	});
+}
+
+/**
+ * Apply the Rest of every period the camp has just moved past, so the next
+ * period can use it: a tag recovered in Period 1 can be invoked in a Period 2
+ * camp action. Reflect waits for Pack Up, so all the camp changes on the way
+ * is what Cancel can put back (`restUndo`). Runs inside the apply queue, and
+ * saves `state` either way.
+ *
+ * The periods are marked applied (and their recap and undo stored) before
+ * anything is changed, like Pack Up: applying is not idempotent, and a retry
+ * after a partial apply would reduce a status twice.
+ */
+async function applyPassedPeriods(scene, state) {
+	const periods = state.phase === "active" ? periodsToApply(state) : [];
+	if (!periods.length) return scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
+	const heroes = getCampingHeroes();
+	const fellowshipActor = heroes
+		.map((h) => h.system?.fellowshipActor)
+		.find(Boolean);
+	const { operations, stageMap } = buildOperations(
+		state,
+		{ heroes, fellowshipActor },
+		{ restPeriods: periods },
+	);
+	state.restUndo = [...(state.restUndo ?? []), ...snapshotRest(operations)];
+	state.appliedPeriods = [...(state.appliedPeriods ?? []), ...periods];
+	state.appliedRecap ??= {};
+	for (const p of periods) {
+		const key = `period${p + 1}`;
+		state.appliedRecap[key] = stageMap[key].heroes;
+	}
+	await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
+	try {
+		await applyOperations(operations);
+	} catch (err) {
+		error(`Applying camp periods failed: ${err?.stack ?? err}`);
+		ui.notifications?.error(t("LITM.Ui.camping_period_apply_failed"));
+	}
 }
 
 /**
@@ -191,6 +234,29 @@ async function confirmUnready(state) {
 	return foundry.applications.api.DialogV2.confirm({
 		window: { title: t("LITM.Ui.camping_not_ready_title") },
 		content: notice,
+	});
+}
+
+/**
+ * Before a timeline jump to `to`, ask when it passes a period other than the
+ * current one that holds a Rest: moving past applies it, and only Cancel
+ * takes it back. Next never passes one, so it does not ask.
+ */
+async function confirmSkippedRests(state, to) {
+	const skipped = periodsToApply({ ...state, activeStep: to }).filter(
+		(p) => `period${p + 1}` !== state.activeStep,
+	);
+	const names = getCampingHeroes()
+		.filter((a) =>
+			skipped.some(
+				(p) => state.heroStates?.[a.id]?.activities?.[p]?.activity === "rest",
+			),
+		)
+		.map((a) => foundry.utils.escapeHTML(a.name));
+	if (!names.length) return true;
+	return foundry.applications.api.DialogV2.confirm({
+		window: { title: t("LITM.Ui.camping_skip_rest_title") },
+		content: `<p>${t("LITM.Ui.camping_skip_rest_body")}</p><p>${names.join(", ")}</p>`,
 	});
 }
 
@@ -633,8 +699,25 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		} finally {
 			// Whatever happens to the rollback, the session must not outlive
 			// Cancel: a stuck flag reopens the same camp on every client. Via
-			// the queue so an in-flight edit cannot recreate the flag after it.
-			await enqueueApply(() => scene?.unsetFlag(FLAG_SCOPE, FLAG_PATH));
+			// the queue so an in-flight edit cannot recreate the flag after it,
+			// and so a period still being applied is finished before its Rest
+			// is put back from the stored state.
+			await enqueueApply(async () => {
+				try {
+					const skipped = await undoRest(readState(scene)?.restUndo);
+					if (skipped.length) {
+						ui.notifications?.warn(
+							game.i18n.format("LITM.Ui.camping_cancel_kept", {
+								names: skipped.join(", "),
+							}),
+						);
+					}
+				} catch (err) {
+					error(`Undoing camp Rest failed: ${err?.stack ?? err}`);
+				} finally {
+					await scene?.unsetFlag(FLAG_SCOPE, FLAG_PATH);
+				}
+			});
 		}
 	}
 
@@ -853,6 +936,7 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		const order = stepOrder(state);
 		const forward = order.indexOf(next) > order.indexOf(from);
 		if (forward && !(await confirmUnready(state))) return;
+		if (forward && !(await confirmSkippedRests(state, next))) return;
 		await enqueueOp("active-step", { value: next });
 		Hooks.callAll("litm.campingStepChanged", { from, to: next });
 	}

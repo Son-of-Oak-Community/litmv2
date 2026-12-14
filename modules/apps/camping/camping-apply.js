@@ -57,8 +57,15 @@ export function trackMax(track) {
  *   Each stage holds per-hero entries: `{ id, name, img, activity, lines }`
  *   for periods/quality time, `{ id, name, img, kept }` for pack up (the
  *   backpack tags carried into the next adventure). Empty stages are dropped.
+ *
+ * `restPeriods` builds only the Rest of those period indices (0-2): what the
+ * camp applies as it moves past a period, so the next one can use the tags
+ * and statuses it restored. Without it (Pack Up) everything else is built;
+ * a Rest already applied is not built again, its recap entry is read back
+ * from `state.appliedRecap`.
  */
-export function buildOperations(state, world) {
+export function buildOperations(state, world, { restPeriods = null } = {}) {
+	const final = !restPeriods;
 	const ops = emptyOps();
 	const recap = {
 		type: state.type,
@@ -103,13 +110,23 @@ export function buildOperations(state, world) {
 
 	for (const hero of world.heroes ?? []) {
 		const heroState = ensureHeroState(state, hero.id);
-		buildActivityOps(hero, heroState, state, world, trackAccum, ops, stages);
+		buildActivityOps(
+			hero,
+			heroState,
+			state,
+			world,
+			trackAccum,
+			ops,
+			stages,
+			restPeriods,
+		);
+		if (!final) continue;
 		buildQualityTimeOps(hero, heroState, world, ops, stages.qualityTime);
 		buildBackpackOps(hero, heroState, ops, stages.packUp);
 	}
 
 	recap.stages = Object.values(stages).filter((s) => s.heroes.length);
-	return { operations: ops, recap };
+	return { operations: ops, recap, stageMap: stages };
 }
 
 function stageSkeleton(key, labelKey, number = null) {
@@ -238,12 +255,27 @@ function buildActivityOps(
 	trackAccum,
 	ops,
 	stages,
+	restPeriods,
 ) {
 	const periodCount = heroState.thirdPeriodActive ? 3 : 2;
 	const allFx = collectEffects(hero);
 	for (let p = 0; p < periodCount; p++) {
 		const act = heroState.activities[p];
 		if (!act?.activity) continue;
+		const isRest = act.activity === "rest";
+		if (restPeriods && !(isRest && restPeriods.includes(p))) continue;
+		const key = `period${p + 1}`;
+		// An applied Rest is read back, not built again. A Hero who wasn't in
+		// the camp when it was applied has none stored: theirs is built now.
+		const stored =
+			!restPeriods &&
+			isRest &&
+			state.appliedPeriods?.includes(p) &&
+			state.appliedRecap?.[key]?.find((h) => h.id === hero.id);
+		if (stored) {
+			stages[key].heroes.push(stored);
+			continue;
+		}
 		const entry = { ...heroRef(hero), activity: act.activity, lines: [] };
 		if (act.activity === "rest") buildRestOps(act, allFx, ops, entry.lines);
 		else if (act.activity === "reflect")
@@ -639,6 +671,84 @@ export async function applyOperations(operations) {
 	// Sidebar refresh so scene tag changes appear immediately, both locally and on other clients
 	getStoryTagSidebar()?.render?.();
 	Sockets.dispatch("storyTagsRender", {});
+}
+
+/**
+ * What Cancel needs to put back the Rest `operations` about to be applied:
+ * each status as it was (and what Rest leaves of it: its tiers, or null when
+ * it goes), and each tag Rest recovers. Taken before applying, from the same
+ * documents.
+ */
+export function snapshotRest(operations) {
+	const undo = [];
+	const status = (effect, after) =>
+		undo.push({
+			kind: "status",
+			parentUuid: effect.parent?.uuid ?? null,
+			id: effect.id,
+			name: effect.name,
+			source: effect.toObject(),
+			after,
+		});
+	for (const { effect, amount } of operations.statusReductions) {
+		const tiers = effect.system?.calculateReduction?.(amount);
+		if (tiers) status(effect, tiers.some(Boolean) ? tiers : null);
+	}
+	for (const { effect } of operations.statusDeletes) status(effect, null);
+	for (const { effect } of operations.unscratches) {
+		if (effect.system?.isScratched)
+			undo.push({ kind: "unscratch", uuid: effect.uuid, name: effect.name });
+	}
+	return undo;
+}
+
+/**
+ * Put back what `snapshotRest` recorded. A status changed again since Rest
+ * touched it is left alone, so Cancel never overwrites play that came after;
+ * its name is returned for the Narrator. A recovered tag that was scratched
+ * again since (invoked in a roll) is already as it was.
+ *
+ * @returns {Promise<string[]>} Names of the statuses left as they are.
+ */
+export async function undoRest(undo) {
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	const skipped = [];
+	for (const entry of [...(undo ?? [])].reverse()) {
+		if (entry.kind === "unscratch") {
+			const effect = await foundry.utils.fromUuid(entry.uuid);
+			if (effect && !effect.system?.isScratched)
+				await effect.update({ "system.isScratched": true });
+			continue;
+		}
+		const parent = entry.parentUuid
+			? await foundry.utils.fromUuid(entry.parentUuid)
+			: null;
+		const current = parent?.effects?.get(entry.id);
+		// Never changed (an apply that failed before reaching it): nothing to do.
+		if (current && same(current.system?.tiers, entry.source.system?.tiers))
+			continue;
+		// A removed status comes back only if nothing took its name since (a
+		// camp action giving the same status makes a new one, with a new id).
+		const renamed = (e) =>
+			e.type === "status_tag" &&
+			e.name?.toLowerCase() === entry.name?.toLowerCase();
+		const untouched =
+			entry.after === null
+				? !current && ![...(parent?.effects?.values?.() ?? [])].some(renamed)
+				: !!current && same(current.system?.tiers, entry.after);
+		if (!parent || !untouched) {
+			skipped.push(entry.name);
+			continue;
+		}
+		if (current) {
+			await current.update({ "system.tiers": entry.source.system.tiers });
+		} else {
+			await parent.createEmbeddedDocuments("ActiveEffect", [entry.source], {
+				keepId: true,
+			});
+		}
+	}
+	return skipped;
 }
 
 function groupByParent(map, parent, payload) {

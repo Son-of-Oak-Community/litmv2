@@ -9,6 +9,7 @@ import {
 	ensureHeroState,
 	isLockedByPeriod,
 	isLockedByReady,
+	periodsToApply,
 	removeThreatVignette,
 	SETTERS,
 	setActiveStep,
@@ -837,9 +838,47 @@ describe("SETTERS dispatch table", () => {
 	});
 });
 
-describe("a rolled camp action", () => {
-	it("is kept from its player, not the Narrator", () => {
+describe("periods applied as the camp moves on", () => {
+	const camp = (activeStep, third = false) => {
 		const s = defaultCampingState();
+		s.activeStep = activeStep;
+		if (third) setThirdPeriod(s, "hero-1", true);
+		return s;
+	};
+
+	it("applies every period before the active step, once", () => {
+		expect(periodsToApply(camp("period1"))).toEqual([]);
+		expect(periodsToApply(camp("period2"))).toEqual([0]);
+		expect(periodsToApply(camp("qualityTime"))).toEqual([0, 1]);
+		expect(periodsToApply(camp("qualityTime", true))).toEqual([0, 1, 2]);
+		const s = camp("packUp");
+		s.appliedPeriods = [0];
+		expect(periodsToApply(s)).toEqual([1]);
+	});
+
+	it("locks the activity and Rest of an applied period, for the Narrator too", () => {
+		const s = camp("period2");
+		s.appliedPeriods = [0];
+		const p0 = { heroId: "hero-1", period: 0 };
+		expect(isLockedByPeriod(s, "rest-recover", p0, true)).toBe(true);
+		setActivity(s, "hero-1", 0, "rest");
+		expect(isLockedByPeriod(s, "activity", p0, true)).toBe(true);
+		// A late Reflect can still be picked in a passed period; a Rest can't.
+		const empty = { heroId: "hero-2", period: 0 };
+		expect(
+			isLockedByPeriod(s, "activity", { ...empty, activity: "reflect" }),
+		).toBe(false);
+		expect(
+			isLockedByPeriod(s, "activity", { ...empty, activity: "rest" }),
+		).toBe(true);
+		expect(isLockedByPeriod(s, "activity-detail", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "reflect-target", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "camp-action-done", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "activity", { ...p0, period: 1 })).toBe(false);
+	});
+
+	it("keeps a rolled camp action from its player, not the Narrator", () => {
+		const s = camp("period1");
 		setActivity(s, "hero-1", 0, "campAction");
 		SETTERS["camp-action-done"](s, { heroId: "hero-1", period: 0 });
 		const p0 = { heroId: "hero-1", period: 0 };

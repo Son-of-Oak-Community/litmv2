@@ -1319,3 +1319,69 @@ describe("the campId stamp", () => {
 		});
 	});
 });
+
+// A period's Rest is applied as the camp moves past it, and only once:
+// applying is not idempotent, so a second move must not apply it again.
+describe("moving past a period", () => {
+	const ops = () => ({
+		statusReductions: [],
+		statusDeletes: [],
+		unscratches: [],
+	});
+	const stageMap = {
+		period1: { heroes: [{ id: "hero-1", lines: [] }] },
+		period2: { heroes: [] },
+		period3: { heroes: [] },
+	};
+
+	it("applies its Rest once, after recording it", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		buildOperations.mockReturnValue({ operations: ops(), stageMap });
+		applyOperations.mockImplementation(async () => {
+			// Recorded before anything changes.
+			expect(sessionOf(scene).appliedPeriods).toEqual([0]);
+		});
+
+		await enqueueOp("active-step", { value: "period2" });
+		await enqueueOp("active-step", { value: "period1" });
+		await enqueueOp("active-step", { value: "period2" });
+
+		expect(buildOperations).toHaveBeenCalledTimes(1);
+		expect(buildOperations.mock.calls[0][2]).toEqual({ restPeriods: [0] });
+		expect(applyOperations).toHaveBeenCalledTimes(1);
+		expect(sessionOf(scene).appliedRecap.period1).toEqual(
+			stageMap.period1.heroes,
+		);
+		expect(sessionOf(scene).restUndo).toEqual([]);
+	});
+});
+
+// A timeline jump that passes a period applies its Rest for good, so the
+// Narrator is asked first; Next only ever leaves the current period.
+describe("jumping ahead past a Rest", () => {
+	it("asks first, naming the resting Heroes, and stays put on No", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 1, "rest");
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		getCampingHeroes.mockReturnValue([
+			{ id: "hero-1", name: "Gerrin", testUserPermission: () => false },
+		]);
+		const confirm = vi
+			.spyOn(foundry.applications.api.DialogV2, "confirm")
+			.mockResolvedValue(false);
+		foundry.utils.escapeHTML ??= (s) => s;
+		// Nobody is online to press Ready, so only the Rest is asked about.
+		game.users.some = () => false;
+
+		await actions["set-active-step"](null, { dataset: { step: "packUp" } });
+
+		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(confirm.mock.calls[0][0].content).toContain("Gerrin");
+		expect(sessionOf(scene).activeStep).toBe("period1");
+	});
+});
