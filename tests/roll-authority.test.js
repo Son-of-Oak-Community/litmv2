@@ -190,6 +190,19 @@ describe("requiresRollApproval", () => {
 	it("defaults to off", () => {
 		expect(requiresRollApproval()).toBe(false);
 	});
+
+	it("always asks the Narrator for a player's camp action", () => {
+		expect(
+			requiresRollApproval({
+				isGM: false,
+				requireApproval: false,
+				type: "campAction",
+			}),
+		).toBe(true);
+		expect(requiresRollApproval({ isGM: true, type: "campAction" })).toBe(
+			false,
+		);
+	});
 });
 
 describe("canInitiateRoll", () => {

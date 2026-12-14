@@ -21,7 +21,10 @@ import {
 	LitmCampingScene,
 	liveIds,
 } from "../modules/apps/camping/camping-scene.js";
-import { defaultCampingState } from "../modules/apps/camping/camping-state.js";
+import {
+	defaultCampingState,
+	setActivity,
+} from "../modules/apps/camping/camping-state.js";
 import { error, warn } from "../modules/logger.js";
 import { ContentSources } from "../modules/system/content-sources.js";
 import { Sockets } from "../modules/system/sockets.js";
@@ -1209,6 +1212,12 @@ describe("the campId stamp", () => {
 
 	// Core Book p.181: a sojourn's length adds Power to its camp actions.
 	describe("launching a camp action roll", () => {
+		let pending;
+		beforeEach(() => {
+			pending = [];
+			game.messages.some = (fn) => pending.some(fn);
+		});
+
 		function heroWithDialog() {
 			const dialog = {
 				setCampAction: vi.fn(),
@@ -1221,7 +1230,9 @@ describe("the campId stamp", () => {
 		}
 
 		const launch = () =>
-			actions["launch-camp-roll"](null, { dataset: { heroId: "hero-1" } });
+			actions["launch-camp-roll"](null, {
+				dataset: { heroId: "hero-1", period: "1" },
+			});
 
 		it.each([
 			["camp", "days", 0],
@@ -1238,8 +1249,64 @@ describe("the campId stamp", () => {
 
 			expect(dialog.setCampAction).toHaveBeenCalledWith({
 				sojournBonus: bonus,
+				period: 1,
 			});
 			expect(sheet.renderRollDialog).toHaveBeenCalledTimes(1);
+		});
+
+		it("waits while this camp action is with the Narrator", () => {
+			canvas.scene = fakeScene({ camping: activeSession() });
+			const { dialog } = heroWithDialog();
+			// Another period's request: the Hero has one roll window for both.
+			const data = { type: "campAction", actorId: "hero-1", campPeriod: 0 };
+			pending.push({
+				getFlag: (_scope, key) => (key === "data" ? data : null),
+			});
+
+			launch();
+
+			expect(dialog.setCampAction).not.toHaveBeenCalled();
+			expect(ui.notifications.info).toHaveBeenCalledWith(
+				"LITM.Ui.camping_launch_roll_pending",
+			);
+		});
+
+		it("marks the slot done on the camp's scene, whichever scene is viewed", async () => {
+			const state = activeSession();
+			setActivity(state, "hero-1", 1, "campAction");
+			const camp = fakeScene({ id: "camp", camping: state });
+			canvas.scene = fakeScene({ id: "elsewhere" });
+			game.scenes = {
+				get: (id) => (id === "camp" ? camp : undefined),
+				find: (fn) => [camp].find(fn),
+			};
+
+			hook("litm.roll")({
+				litm: { type: "campAction", actorId: "hero-1", campPeriod: 1 },
+			});
+
+			await vi.waitFor(() =>
+				expect(
+					sessionOf(camp).heroStates["hero-1"].activities[1].campActionDone,
+				).toBe(true),
+			);
+		});
+
+		it("marks the slot done once the roll lands", async () => {
+			const state = activeSession();
+			setActivity(state, "hero-1", 1, "campAction");
+			const scene = fakeScene({ camping: state });
+			canvas.scene = scene;
+
+			hook("litm.roll")({
+				litm: { type: "campAction", actorId: "hero-1", campPeriod: 1 },
+			});
+
+			await vi.waitFor(() =>
+				expect(
+					sessionOf(scene).heroStates["hero-1"].activities[1].campActionDone,
+				).toBe(true),
+			);
 		});
 
 		it("does nothing for a hero that is gone", () => {

@@ -13,6 +13,7 @@ import {
 	getStoryTagSidebar,
 	localize as t,
 } from "../../utils.js";
+import { awaitingNarrator } from "../roll/moderation.js";
 import {
 	applyOperations,
 	buildOperations,
@@ -26,6 +27,7 @@ import {
 import {
 	adjacentStep,
 	defaultCampingState,
+	isLockedByPeriod,
 	isLockedByReady,
 	SETTERS,
 	sojournPowerBonus,
@@ -139,9 +141,28 @@ async function applyOpOnGM(key, payload, scene = campScene(), byGM = true) {
 		if (!state || state.packingUp) return;
 		// Ready locks the player, not the Narrator.
 		if (!byGM && isLockedByReady(state, key, payload)) return;
+		if (isLockedByPeriod(state, key, payload, byGM)) return;
 		setter(state, payload);
 		await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
 	});
+}
+
+/**
+ * Mark a hero's camp action done once it is rolled or its half Power spent,
+ * so the camp stops offering the roll. The camp is found by the slot itself,
+ * not by the scene this client is bound to or viewing: after a reload the
+ * roller may be looking at another scene. No-op when no camp has that slot
+ * waiting.
+ */
+export function markCampActionDone(heroId, period) {
+	if (!heroId || !Number.isInteger(period)) return;
+	const waiting = (scene) => {
+		const slot = readState(scene)?.heroStates?.[heroId]?.activities?.[period];
+		return slot?.activity === "campAction" && !slot.campActionDone;
+	};
+	const bound = campScene();
+	const scene = waiting(bound) ? bound : game.scenes?.find?.(waiting);
+	if (scene) enqueueOp("camp-action-done", { heroId, period }, scene);
 }
 
 /**
@@ -189,8 +210,7 @@ function unreadyNotice(state) {
 		.join(", ")}</p>`;
 }
 
-export function enqueueOp(key, payload) {
-	const scene = campScene();
+export function enqueueOp(key, payload, scene = campScene()) {
 	if (ownsApplyQueue()) {
 		return applyOpOnGM(key, payload, scene);
 	}
@@ -949,15 +969,24 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 
 	static #onLaunchCampRoll(_event, target) {
 		const heroId = target.dataset.heroId;
+		const period = Number(target.dataset.period);
 		const actor = game.actors.get(heroId);
 		if (!actor) return;
+		const state = readState();
+		if (state?.heroStates?.[heroId]?.activities?.[period]?.campActionDone)
+			return;
+		// One request at a time: the Hero has one roll window, and approving
+		// one request resets it, whichever period the other was for.
+		if (awaitingNarrator(heroId, "campAction")) {
+			ui.notifications?.info(t("LITM.Ui.camping_launch_roll_pending"));
+			return;
+		}
 		const sheet = actor.sheet;
 		// rollDialogInstance lazily creates — don't early-return on missing dialog.
 		const dialog = sheet?.rollDialogInstance;
 		if (!dialog) return;
-		const state = readState();
 		const bonus = state ? sojournPowerBonus(state) : 0;
-		dialog.setCampAction({ sojournBonus: bonus });
+		dialog.setCampAction({ sojournBonus: bonus, period });
 		if (typeof sheet.renderRollDialog === "function") sheet.renderRollDialog();
 		else if (!dialog.rendered) dialog.render(true);
 	}
@@ -991,6 +1020,11 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 			scene.updateSource({ [`flags.${FLAG_SCOPE}.${FLAG_PATH}`]: _del });
 		});
 
+		// The roller's client: a camp action that landed is done.
+		Hooks.on("litm.roll", (roll) => {
+			const { type, actorId, campPeriod } = roll?.litm ?? {};
+			if (type === "campAction") markCampActionDone(actorId, campPeriod);
+		});
 		Hooks.on("litm.camping.open", ({ sceneId } = {}) => {
 			LitmCampingScene.open({ sceneId });
 		});

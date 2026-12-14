@@ -37,3 +37,17 @@ export function resolveApprovedRoll({ senderId, userId, messageId }) {
 
 	return message.getFlag("litmv2", "data") ?? null;
 }
+
+/**
+ * True while one of this actor's approval requests of `type` is in chat.
+ * Approving or rejecting deletes the request card.
+ * @param {string} actorId
+ * @param {string} type  The roll's move, e.g. "campAction".
+ * @returns {boolean}
+ */
+export function awaitingNarrator(actorId, type) {
+	return game.messages.some((m) => {
+		const data = m.getFlag?.("litmv2", "data");
+		return data?.type === type && data.actorId === actorId;
+	});
+}

@@ -474,10 +474,33 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		const half = Math.ceil(power / 2);
 		const actor = this.actor;
 		if (!actor) return;
+		// Like the roll, a player's half goes past the Narrator first; the
+		// approval opens the spend on this client (`executeRoll`).
+		if (this.requiresApproval) {
+			if (this.rollRefusal()) return;
+			// As `_onSubmit`: a double press would send two requests.
+			if (submitting.has(this)) return;
+			submitting.add(this);
+			try {
+				await this._createModerationRequest({
+					...this.extractRollData(),
+					spendHalf: true,
+				});
+				this.suspendForModeration();
+				ui.notifications?.info(t("LITM.Ui.roll_sent_for_approval"));
+				await this.close({ submitted: true });
+			} finally {
+				submitting.delete(this);
+			}
+			return;
+		}
+		const period = this.#campPeriod;
 		// The camp action is spent; the next ordinary roll must not reopen in
 		// camp mode or keep the sojourn bonus.
 		this.reset();
 		await this.close({ submitted: true });
+		const { markCampActionDone } = await import("../camping/camping-scene.js");
+		markCampActionDone(actor.id, period);
 		const { SpendPowerApp } = await import("../spend-power.js");
 		new SpendPowerApp({ actorId: actor.id, power: half }).render(true);
 	}
@@ -595,6 +618,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			// as targets. Applying to each of them is still a decision, not an
 			// automatic fan-out.
 			participantIds: this.isGroupRoll ? [...this.#participantIds] : [],
+			// Marks the camp's slot done once the roll lands (camping-scene.js).
+			campPeriod: type === "campAction" ? this.#campPeriod : null,
 		};
 	}
 
@@ -645,6 +670,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	#actionUuid = null;
 	#actionDoc = null;
 	#sojournBonus = 0;
+	/** The camp period (0-2) a camp action is for; null on any other roll. */
+	#campPeriod = null;
 	#mitigation = null;
 	/**
 	 * The Narrator's stamp on this roll. Set when the Narrator opens a shared
@@ -818,6 +845,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	 * @returns {boolean}
 	 */
 	#canPickType(type) {
+		// A camp action is its own roll: no other move is offered from it.
+		if (this.type === "campAction") return type === "campAction";
 		if (type === "sacrifice") return this.canProposeSacrifice;
 		if (this.canSetNarratorFields) return true;
 		return this.canProposeSacrifice && type === this.#calledMove();
@@ -839,6 +868,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			isGM: game.user.isGM,
 			requireApproval: LitmSettings.requireRollApproval,
 			isGroupRoll: this.isGroupRoll,
+			type: this.type,
 		});
 	}
 
@@ -894,6 +924,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#modifier = 0;
 		this.#tradePower = 0;
 		this.#sojournBonus = 0;
+		this.#campPeriod = null;
 		this.#participantIds = [...participantIds];
 		this.#selectionMap.clear();
 		this.#narratorCall = { narratorUserId, narratorName };
@@ -925,7 +956,14 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// So is a Sacrifice: the roller elects it (p.159), on a called roll
 		// too, and may go back to the called move — see {@link #canPickType}.
 		if (type !== "mitigate" && !this.#canPickType(type)) {
-			ui.notifications?.info(t("LITM.Ui.roll_move_is_narrators"));
+			// Nobody changes a camp action's move, the Narrator included.
+			ui.notifications?.info(
+				t(
+					this.type === "campAction"
+						? "LITM.Ui.roll_camp_action_locked"
+						: "LITM.Ui.roll_move_is_narrators",
+				),
+			);
 			return;
 		}
 		// Mitigation context only makes sense for a reaction; drop it when the
@@ -933,7 +971,10 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// A Sacrifice set aside for now keeps it, to go back to.
 		if (type !== "mitigate" && type !== "sacrifice") this.#mitigation = null;
 		// Likewise the sojourn bonus belongs to a camp action only.
-		if (type !== "campAction") this.#sojournBonus = 0;
+		if (type !== "campAction") {
+			this.#sojournBonus = 0;
+			this.#campPeriod = null;
+		}
 		// Secret Grace always starts at 0, entering or leaving a Sacrifice: a
 		// value filled in from the Hero's record would show the player it
 		// exists (Vol. II p.78 — never say where the number comes from).
@@ -962,12 +1003,33 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	 * sojourn bonus into the power computation (0 for camp; 1/2/3 for sojourn
 	 * by duration). Callers (the camping wizard) compute the bonus and pass it.
 	 */
-	setCampAction({ sojournBonus = 0 } = {}) {
+	setCampAction({ sojournBonus = 0, period = null } = {}) {
 		this.#sojournBonus = Math.max(0, Number(sojournBonus) || 0);
+		this.#campPeriod = Number.isInteger(period) ? period : null;
 		this.#cachedTotalPower = null;
 		this.type = "campAction";
 		if (this.rendered) this.render();
 		// Viewers' Power totals include the bonus too.
+		this.#dispatchUpdate();
+	}
+
+	/** Turn a camp action back into an ordinary Quick roll. */
+	#leaveCampAction() {
+		if (this.type !== "campAction") return;
+		this.type = "quick";
+		this.#sojournBonus = 0;
+		this.#campPeriod = null;
+		this.#cachedTotalPower = null;
+	}
+
+	/**
+	 * Leave a camp action for an ordinary roll, keeping its tags, and tell
+	 * the table (the hero sheet's Roll button).
+	 */
+	leaveCampAction() {
+		if (this.type !== "campAction") return;
+		this.#leaveCampAction();
+		if (this.rendered) this.render();
 		this.#dispatchUpdate();
 	}
 
@@ -1548,6 +1610,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 				"quick",
 				"tracked",
 				"mitigate",
+				...(this.type === "campAction" ? ["campAction"] : []),
 			].map((key) => ({
 				key,
 				label: `LITM.Ui.roll_${key}`,
@@ -1741,7 +1804,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 
 		// Apply initial type-dependent visibility
 		this.#toggleSacrificeMode(this.type === "sacrifice");
-		this.#toggleTradePower(this.type === "tracked");
+		this.#toggleTradePower(["tracked", "campAction"].includes(this.type));
 		this.#updateTotalPower();
 
 		this.#applyAuthorityState();
@@ -2232,6 +2295,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#actionUuid = null;
 		this.#actionDoc = null;
 		this.#sojournBonus = 0;
+		this.#campPeriod = null;
 		this.#mitigation = null;
 		this.#narratorCall = null;
 		this.#participantIds = [];
@@ -2324,6 +2388,11 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		const cancelled =
 			wasOwner && game.user.isGM && !options?.submitted && !preserveAuthority;
 		this.#preserveAuthorityOnClose = false;
+		// A camp action closed without rolling it is over: the next roll from
+		// this window (an Action, a tag click) must be an ordinary one, not a
+		// camp action with its move bar locked. One sent for approval stays.
+		if (wasOwner && !options?.submitted && !preserveAuthority)
+			this.#leaveCampAction();
 		// Release local authority immediately; closing an abandoned call must
 		// not depend on the latency or success of its presence flag update.
 		// Moderation suspends the same draft rather than abandoning it.
@@ -2860,7 +2929,9 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			isSacrifice && data.sacrificeThemeId
 				? this.actor?.items?.get(data.sacrificeThemeId)?.name || ""
 				: "";
-		const rollTypeLabel = t(`LITM.Ui.roll_${type}`);
+		const rollTypeLabel = data.spendHalf
+			? t("LITM.Ui.camping_spend_half")
+			: t(`LITM.Ui.roll_${type}`);
 		await foundry.documents.ChatMessage.create({
 			content: await foundry.applications.handlebars.renderTemplate(
 				"systems/litmv2/templates/chat/moderation.html",
@@ -2907,6 +2978,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			sacrificeThemeId: this.#sacrificeThemeId,
 			sacrificeStatusName: this.#sacrificeStatusName,
 			sojournBonus: this.#sojournBonus,
+			campPeriod: this.#campPeriod,
 			// Shared so the way back from a Sacrifice survives the roller's
 			// reload (a reseat adopts the table's view).
 			moveBeforeSacrifice: this.#moveBeforeSacrifice,
@@ -2943,6 +3015,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			"sacrificeThemeId",
 			"sacrificeStatusName",
 			"sojournBonus",
+			"campPeriod",
 			"moveBeforeSacrifice",
 			"ownerId",
 			"narratorCall",
@@ -3138,6 +3211,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		sacrificeThemeId,
 		sacrificeStatusName,
 		sojournBonus,
+		campPeriod,
 		moveBeforeSacrifice,
 		ownerId,
 		narratorCall,
@@ -3161,6 +3235,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		if (sacrificeStatusName !== undefined)
 			this.#sacrificeStatusName = sacrificeStatusName;
 		if (sojournBonus !== undefined) this.#sojournBonus = sojournBonus;
+		if (campPeriod !== undefined) this.#campPeriod = campPeriod;
 		if (moveBeforeSacrifice !== undefined)
 			this.#moveBeforeSacrifice = moveBeforeSacrifice;
 		if (ownerId !== undefined) this.ownerId = ownerId;

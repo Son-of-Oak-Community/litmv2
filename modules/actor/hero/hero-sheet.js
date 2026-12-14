@@ -8,6 +8,7 @@ import { scratchTag } from "../../active-effects/scratchable-mixin.js";
 import { ActionsApp } from "../../apps/actions-app.js";
 import { NotesDialog } from "../../apps/notes-dialog.js";
 import { findBurnedSelection } from "../../apps/roll/burn-cap.js";
+import { awaitingNarrator } from "../../apps/roll/moderation.js";
 import {
 	blockPlayerInitiatedRoll,
 	canUserInitiateRoll,
@@ -544,12 +545,19 @@ export class HeroSheet extends LitmActorSheet {
 		// regular Roll button should bring the user back to a standard roll —
 		// preserve "tracked"/"mitigate" preferences, but clear sacrifice.
 		// Gate on hasRollDialog so we don't spawn an instance just to check.
-		// A camp action left behind is cleared the same way.
-		if (
-			this.hasRollDialog &&
-			["sacrifice", "campAction"].includes(this.rollDialogInstance.type)
-		) {
-			this.rollDialogInstance.setType("quick");
+		// A camp action locks the move bar, so `setType` can't leave it. One
+		// waiting for the Narrator is left alone: a rejection reopens it.
+		if (this.hasRollDialog) {
+			const dialog = this.rollDialogInstance;
+			if (dialog.type === "campAction") {
+				if (awaitingNarrator(this.actor.id, "campAction")) {
+					ui.notifications?.info(
+						game.i18n.localize("LITM.Ui.camping_launch_roll_pending"),
+					);
+					return;
+				}
+				dialog.leaveCampAction();
+			} else if (dialog.type === "sacrifice") dialog.setType("quick");
 		}
 		this.renderRollDialog();
 	}

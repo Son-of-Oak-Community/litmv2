@@ -94,6 +94,8 @@ export function executeRoll({
 	mitigation = null,
 	participantIds = [],
 	syncSession = null,
+	campPeriod = null,
+	spendHalf = false,
 }) {
 	if (type === "sacrifice") {
 		// One price at a time (p.159). The dialog refuses this too, but an
@@ -136,6 +138,11 @@ export function executeRoll({
 		modifier: Number(modifier) || 0,
 		might,
 	});
+
+	// An approved camp action spent at half Power instead of rolled: no dice,
+	// no card; the spend opens on the roller's client.
+	if (spendHalf)
+		return spendHalfPower({ actorId, totalPower, campPeriod, syncSession });
 
 	sacrificeBonus =
 		type === "sacrifice" ? Math.trunc(Number(sacrificeBonus)) || 0 : 0;
@@ -210,6 +217,8 @@ export function executeRoll({
 			// the card remembers who was in it. The GM apply flow reads this to
 			// pre-select the participants as targets.
 			participantIds,
+			// The camp slot this camp action fills; the camp marks it done.
+			campPeriod,
 		},
 	);
 
@@ -237,18 +246,45 @@ export function executeRoll({
 				powerTags,
 				weaknessTags,
 			}).catch(console.error);
-			const sheet = res.rolls[0]?.actor?.sheet;
-			// An approval may finish after the actor has started another roll.
-			// Its bookkeeping belongs to this result, not that newer draft.
-			if (
-				!syncSession ||
-				(sheet?.hasRollDialog &&
-					sheet.rollDialogInstance.syncSession === syncSession)
-			)
-				sheet?.resetRollDialog();
-			Sockets.dispatch("resetRollDialog", { actorId, syncSession });
+			resetAfterRoll(res.rolls[0]?.actor?.sheet, actorId, syncSession);
 			return res;
 		});
+}
+
+/** Clear the roll window that made this roll, here and at the table. */
+function resetAfterRoll(sheet, actorId, syncSession) {
+	// An approval may finish after the actor has started another roll.
+	// Its bookkeeping belongs to this result, not that newer draft.
+	if (
+		!syncSession ||
+		(sheet?.hasRollDialog &&
+			sheet.rollDialogInstance.syncSession === syncSession)
+	)
+		sheet?.resetRollDialog();
+	Sockets.dispatch("resetRollDialog", { actorId, syncSession });
+}
+
+/**
+ * Spend half a camp action's Power, rounded up, instead of rolling (p.181).
+ * Marks the camp slot done and clears the roll window, as a roll would.
+ */
+async function spendHalfPower({
+	actorId,
+	totalPower,
+	campPeriod,
+	syncSession,
+}) {
+	const actor = game.actors.get(actorId);
+	if (!actor) return;
+	if (totalPower < 1) {
+		ui.notifications?.warn(t("LITM.Ui.camping_spend_half_no_power"));
+		return;
+	}
+	const { markCampActionDone } = await import("../camping/camping-scene.js");
+	markCampActionDone(actorId, campPeriod);
+	resetAfterRoll(actor.sheet, actorId, syncSession);
+	const { SpendPowerApp } = await import("../spend-power.js");
+	new SpendPowerApp({ actorId, power: Math.ceil(totalPower / 2) }).render(true);
 }
 
 /**

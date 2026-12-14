@@ -255,7 +255,9 @@ Fellowship) opens a camp or sojourn for everyone:
    Threats (drop vignettes).
 2. **Camp actions** — each Hero picks what they do, plus one Quality Time
    action: recover a fellowship tag, rephrase/revive a relationship, or create
-   a new one.
+   a new one. A Camp Action is
+   a Detailed roll, always sent to the Narrator for approval, and can be
+   rolled once; spending half its Power instead of rolling also uses it up.
 3. **Pack up** — each Hero ticks the backpack tags they keep; the rest are
    scratched.
 

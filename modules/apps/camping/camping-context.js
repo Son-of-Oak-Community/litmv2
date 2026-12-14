@@ -179,6 +179,7 @@ function buildActivityRows(
 			isRest: act.activity === "rest",
 			isReflect: act.activity === "reflect",
 			isCampAction: act.activity === "campAction",
+			campActionDone: !!act.campActionDone,
 			canRest,
 			canReflect,
 			canCampAction: true,

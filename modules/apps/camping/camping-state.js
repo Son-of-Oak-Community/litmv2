@@ -120,6 +120,8 @@ function defaultActivity() {
 	return {
 		activity: null,
 		campActionDetail: "",
+		// The camp action was rolled (or its half Power spent).
+		campActionDone: false,
 		reflectTargetItemId: null,
 		// Core Book p.181: Reflect "is also a good time to reflect on each
 		// theme's Quest and mark Abandon or Milestone if the player sees fit."
@@ -170,11 +172,17 @@ export function setActivity(state, heroId, period, activity) {
 	if (activity && isClaimedElsewhere(h, period, activity)) return;
 	slot.activity = activity;
 	slot.campActionDetail = "";
+	slot.campActionDone = false;
 	slot.reflectTargetItemId = null;
 	slot.reflectAbandonItemId = null;
 	slot.reflectMilestoneItemId = null;
 	slot.restChoices = {};
 	slot.restRecoverTagIds = [];
+}
+
+export function setCampActionDone(state, heroId, period) {
+	const slot = ensureHeroState(state, heroId).activities[period];
+	if (slot?.activity === "campAction") slot.campActionDone = true;
 }
 
 export function setActivityDetail(state, heroId, period, detail) {
@@ -345,8 +353,20 @@ export function setReady(state, heroId, on, step) {
 
 /** True when an op would edit a hero who has pressed Ready. */
 export function isLockedByReady(state, key, payload) {
-	if (key === "ready" || !payload?.heroId) return false;
+	// The camp marks a finished camp action itself, Ready or not.
+	if (key === "ready" || key === "camp-action-done" || !payload?.heroId)
+		return false;
 	return !!state.heroStates?.[payload.heroId]?.ready;
+}
+
+/**
+ * True when an op would let a player change a camp action they already
+ * rolled. The Narrator may.
+ */
+export function isLockedByPeriod(state, key, payload, byGM = false) {
+	if (key !== "activity" || byGM || !payload?.heroId) return false;
+	const slot = state.heroStates?.[payload.heroId]?.activities?.[payload.period];
+	return !!slot?.campActionDone;
 }
 
 /**
@@ -472,6 +492,8 @@ export const SETTERS = {
 	ready: (s, { heroId, on, step }) => setReady(s, heroId, on, step),
 	activity: (s, { heroId, period, activity }) =>
 		setActivity(s, heroId, period, activity),
+	"camp-action-done": (s, { heroId, period }) =>
+		setCampActionDone(s, heroId, period),
 	"activity-detail": (s, { heroId, period, value }) =>
 		setActivityDetail(s, heroId, period, value),
 	// The Reflect picks use <select>s — the chosen theme id lands in

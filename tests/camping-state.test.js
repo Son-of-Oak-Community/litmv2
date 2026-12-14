@@ -7,6 +7,7 @@ import {
 	defaultHeroState,
 	defaultQualityTime,
 	ensureHeroState,
+	isLockedByPeriod,
 	isLockedByReady,
 	removeThreatVignette,
 	SETTERS,
@@ -63,6 +64,7 @@ describe("defaultHeroState", () => {
 		expect(h.activities[0]).toEqual({
 			activity: null,
 			campActionDetail: "",
+			campActionDone: false,
 			reflectTargetItemId: null,
 			reflectAbandonItemId: null,
 			reflectMilestoneItemId: null,
@@ -832,5 +834,18 @@ describe("SETTERS dispatch table", () => {
 		expect(s.heroStates.h1.activities[0].reflectMilestoneItemId).toBe(
 			"theme-M",
 		);
+	});
+});
+
+describe("a rolled camp action", () => {
+	it("is kept from its player, not the Narrator", () => {
+		const s = defaultCampingState();
+		setActivity(s, "hero-1", 0, "campAction");
+		SETTERS["camp-action-done"](s, { heroId: "hero-1", period: 0 });
+		const p0 = { heroId: "hero-1", period: 0 };
+		expect(s.heroStates["hero-1"].activities[0].campActionDone).toBe(true);
+		expect(isLockedByPeriod(s, "activity", p0, false)).toBe(true);
+		expect(isLockedByPeriod(s, "activity", p0, true)).toBe(false);
+		expect(isLockedByReady(s, "camp-action-done", p0)).toBe(false);
 	});
 });

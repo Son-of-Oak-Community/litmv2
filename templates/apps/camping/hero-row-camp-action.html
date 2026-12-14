@@ -5,8 +5,13 @@
 		value="{{activity.campActionDetail}}"
 		placeholder="{{localize 'LITM.Ui.camping_camp_action_placeholder'}}">
 	<button type="button" class="litm-camping-scene__launch-roll"
-		data-action="launch-camp-roll" data-hero-id="{{hero.id}}" data-period="{{activity.index}}">
+		data-action="launch-camp-roll" data-hero-id="{{hero.id}}" data-period="{{activity.index}}"
+		{{#if activity.campActionDone}}disabled aria-disabled="true"{{/if}}>
+		{{#if activity.campActionDone}}
+		<i class="fa-solid fa-check" aria-hidden="true"></i> {{localize "LITM.Ui.camping_launch_roll_done"}}
+		{{else}}
 		{{localize "LITM.Ui.camping_launch_roll"}}
+		{{/if}}
 	</button>
 	{{else}}
 	<span class="hint">{{activity.campActionDetail}}</span>
