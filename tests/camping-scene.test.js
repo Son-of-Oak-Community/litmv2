@@ -22,6 +22,7 @@ import {
 	LitmCampingScene,
 	liveIds,
 	recordCampUndo,
+	unreadyNotice,
 } from "../modules/apps/camping/camping-scene.js";
 import {
 	defaultCampingState,
@@ -1414,7 +1415,7 @@ describe("moving past a period", () => {
 // Narrator is asked first; Next only ever leaves the current period.
 describe("jumping ahead past a Rest", () => {
 	afterEach(() => {
-		delete game.users.some;
+		delete game.users.filter;
 	});
 
 	it("asks first, naming the resting Heroes, and stays put on No", async () => {
@@ -1430,14 +1431,50 @@ describe("jumping ahead past a Rest", () => {
 			.spyOn(foundry.applications.api.DialogV2, "confirm")
 			.mockResolvedValue(false);
 		foundry.utils.escapeHTML ??= (s) => s;
-		// Nobody is online to press Ready, so only the Rest is asked about.
-		game.users.some = () => false;
+		// No player owns Gerrin, so only the Rest is asked about.
+		game.users.filter = () => [];
 
 		await actions["set-active-step"](null, { dataset: { step: "packUp" } });
 
 		expect(confirm).toHaveBeenCalledTimes(1);
 		expect(confirm.mock.calls[0][0].content).toContain("Gerrin");
 		expect(sessionOf(scene).activeStep).toBe("period1");
+	});
+});
+
+describe("unreadyNotice: who the Narrator is told is not ready", () => {
+	const user = (id, active, isGM = false) => ({ id, active, isGM });
+	const heroOwnedBy = (id, name, ...ownerIds) => ({
+		id,
+		name,
+		testUserPermission: (u) => ownerIds.includes(u.id),
+	});
+	let users;
+	beforeEach(() => {
+		users = game.users;
+		game.users = [user("gm", true, true), user("on", true), user("off", false)];
+		game.users.activeGM = null;
+	});
+	afterEach(() => {
+		game.users = users;
+	});
+
+	it("names an online player's hero, and an offline one's marked offline", () => {
+		getCampingHeroes.mockReturnValue([
+			heroOwnedBy("a", "Gerrin", "on"),
+			heroOwnedBy("b", "Arsinia", "off"),
+		]);
+		const notice = unreadyNotice({ heroStates: {} });
+		expect(notice).toContain("Gerrin");
+		expect(notice).toContain("LITM.Ui.camping_not_ready_offline");
+	});
+
+	it("leaves out ready heroes and heroes no player owns", () => {
+		getCampingHeroes.mockReturnValue([
+			heroOwnedBy("a", "Gerrin", "on"),
+			heroOwnedBy("c", "Narrator's own", "gm"),
+		]);
+		expect(unreadyNotice({ heroStates: { a: { ready: true } } })).toBe("");
 	});
 });
 

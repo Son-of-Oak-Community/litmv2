@@ -332,8 +332,9 @@ function ownsApplyQueue() {
  * receipt, sharing the same queue so remote and local edits compose cleanly.
  */
 /**
- * Before the GM moves the camp on, ask for confirmation when a hero with an
- * online player owner has not pressed Ready. Resolves true to proceed.
+ * Before the GM moves the camp on, ask for confirmation when a hero a player
+ * owns (online or not, see `unreadyNotice`) has not pressed Ready. Resolves
+ * true to proceed.
  */
 async function confirmUnready(state) {
 	const notice = unreadyNotice(state);
@@ -367,20 +368,28 @@ async function confirmSkippedRests(state, to) {
 	});
 }
 
-/** "Not ready" paragraphs naming the waiting heroes, or "" when all are. */
-function unreadyNotice(state) {
-	// Only heroes a player is here to ready: an offline owner never can.
-	const waiting = getCampingHeroes().filter(
-		(a) =>
-			!state?.heroStates?.[a.id]?.ready &&
-			game.users.some(
-				(u) => u.active && !u.isGM && a.testUserPermission(u, "OWNER"),
-			),
-	);
-	if (!waiting.length) return "";
-	return `<p>${t("LITM.Ui.camping_not_ready_body")}</p><p>${waiting
-		.map((a) => foundry.utils.escapeHTML(a.name))
-		.join(", ")}</p>`;
+/**
+ * "Not ready" paragraphs naming the waiting heroes, or "" when all are. A hero
+ * with no player owner is left out (nobody can press Ready for it); one whose
+ * players are all offline is named, marked offline.
+ */
+export function unreadyNotice(state) {
+	const names = [];
+	for (const a of getCampingHeroes()) {
+		if (state?.heroStates?.[a.id]?.ready) continue;
+		const owners = game.users.filter(
+			(u) => !u.isGM && a.testUserPermission(u, "OWNER"),
+		);
+		if (!owners.length) continue;
+		const name = foundry.utils.escapeHTML(a.name);
+		names.push(
+			owners.some((u) => u.active)
+				? name
+				: game.i18n.format("LITM.Ui.camping_not_ready_offline", { name }),
+		);
+	}
+	if (!names.length) return "";
+	return `<p>${t("LITM.Ui.camping_not_ready_body")}</p><p>${names.join(", ")}</p>`;
 }
 
 export function enqueueOp(key, payload, scene = campScene()) {

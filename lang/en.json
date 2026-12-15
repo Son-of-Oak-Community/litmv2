@@ -496,6 +496,7 @@
 			"camping_no_heroes": "No Heroes are linked to the Fellowship. Add or link a Hero before starting camp.",
 			"camping_no_scene": "No active scene. Load a scene to begin camping.",
 			"camping_not_ready_body": "These heroes haven't pressed Ready yet. Move on anyway?",
+			"camping_not_ready_offline": "{name} (offline)",
 			"camping_not_ready_title": "Not everyone is ready",
 			"camping_once_per_scene": "Rest and Reflect can only be chosen once per scene.",
 			"camping_open": "Make Camp",
