@@ -502,7 +502,11 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		const { markCampActionDone } = await import("../camping/camping-scene.js");
 		markCampActionDone(actor.id, period);
 		const { SpendPowerApp } = await import("../spend-power.js");
-		new SpendPowerApp({ actorId: actor.id, power: half }).render(true);
+		new SpendPowerApp({
+			actorId: actor.id,
+			power: half,
+			campAction: true,
+		}).render(true);
 	}
 
 	/** Open the linked action's read-only embed card in a popout — the action

@@ -261,7 +261,9 @@ Fellowship) opens a camp or sojourn for everyone:
    a Detailed roll, always sent to the Narrator for approval, and can be
    rolled once; spending half its Power instead of rolling also uses it up.
 3. **Pack up** — each Hero ticks the backpack tags they keep; the rest are
-   scratched.
+   put away. Tags added to a backpack during the camp start ticked. A tag made
+   with a camp action's Power goes straight into the backpack unless you pick
+   **Post to Chat** under **Create a tag**.
 
 ---
 

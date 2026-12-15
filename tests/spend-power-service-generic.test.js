@@ -106,6 +106,58 @@ describe("applySpendIntent: free-text options", () => {
 		expect(totalSpent).toBe(3);
 	});
 
+	it("puts created tags in the hero's backpack when asked, still billing and showing them", async () => {
+		const actor = hero();
+		actor.system.addStoryTag = vi.fn(async (data) => [{ id: "new", ...data }]);
+
+		const { results, totalSpent } = await applySpendIntent(
+			actor,
+			spendIntent(
+				createOption(
+					[
+						{ name: "healing potion", tier: null, isSingleUse: true },
+						{ name: "rope", tier: null, isSingleUse: false },
+					],
+					{ toBackpack: true },
+				),
+			),
+		);
+
+		expect(actor.system.addStoryTag.mock.calls.map(([d]) => d)).toEqual([
+			expect.objectContaining({
+				name: "healing potion",
+				type: "story_tag",
+				system: expect.objectContaining({ isSingleUse: true }),
+			}),
+			expect.objectContaining({
+				name: "rope",
+				system: expect.objectContaining({ isSingleUse: false }),
+			}),
+		]);
+		expect(results[0]).toMatchObject({
+			power: 3,
+			body: "[healing potion!] [rope]",
+		});
+		expect(totalSpent).toBe(3);
+	});
+
+	it("bills nothing for a backpack tag that could not be made (no backpack)", async () => {
+		const actor = hero();
+		actor.system.addStoryTag = vi.fn(async () => undefined);
+
+		const { results, totalSpent } = await applySpendIntent(
+			actor,
+			spendIntent(
+				createOption([{ name: "rope", tier: null, isSingleUse: false }], {
+					toBackpack: true,
+				}),
+			),
+		);
+
+		expect(results[0]).toMatchObject({ power: 0, body: "" });
+		expect(totalSpent).toBe(0);
+	});
+
 	it("charges an option with no entries its flat cost (Extra Feat: 1)", async () => {
 		const { results, totalSpent } = await applySpendIntent(
 			hero(),

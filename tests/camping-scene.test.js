@@ -1102,6 +1102,53 @@ describe("the campId stamp", () => {
 		});
 	});
 
+	describe("a tag made in a camping hero's backpack during the camp", () => {
+		const hero = { id: "hero-1" };
+		const made = (over = {}) => ({
+			id: "potion",
+			type: "story_tag",
+			parent: { type: "backpack", parent: hero },
+			...over,
+		});
+		const kept = (scene) =>
+			sessionOf(scene).heroStates?.["hero-1"]?.backpackKept ?? [];
+
+		beforeEach(() => getCampingHeroes.mockReturnValue([hero]));
+
+		it("is kept at Pack Up unless the player unticks it", async () => {
+			const scene = fakeScene({ camping: activeSession() });
+			canvas.scene = scene;
+
+			hook("createActiveEffect")(made());
+			await vi.waitFor(() => expect(kept(scene)).toEqual(["potion"]));
+		});
+
+		it("is left alone outside a running camp, or off a backpack", async () => {
+			const setup = fakeScene({ camping: activeSession({ phase: "setup" }) });
+			canvas.scene = setup;
+			hook("createActiveEffect")(made());
+			const active = fakeScene({ camping: activeSession() });
+			canvas.scene = active;
+			hook("createActiveEffect")(made({ parent: hero }));
+			hook("createActiveEffect")(made({ type: "status_tag" }));
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(kept(setup)).toEqual([]);
+			expect(kept(active)).toEqual([]);
+		});
+
+		it("is written by the Narrator's client only", async () => {
+			const scene = fakeScene({ camping: activeSession() });
+			canvas.scene = scene;
+			setPlayer();
+
+			hook("createActiveEffect")(made());
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(kept(scene)).toEqual([]);
+		});
+	});
+
 	describe("Pack Up", () => {
 		beforeEach(() => {
 			vi.spyOn(foundry.applications.api.DialogV2, "confirm").mockResolvedValue(

@@ -284,7 +284,11 @@ async function spendHalfPower({
 	markCampActionDone(actorId, campPeriod);
 	resetAfterRoll(actor.sheet, actorId, syncSession);
 	const { SpendPowerApp } = await import("../spend-power.js");
-	new SpendPowerApp({ actorId, power: Math.ceil(totalPower / 2) }).render(true);
+	new SpendPowerApp({
+		actorId,
+		power: Math.ceil(totalPower / 2),
+		campAction: true,
+	}).render(true);
 }
 
 /**

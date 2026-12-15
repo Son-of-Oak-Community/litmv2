@@ -1,3 +1,4 @@
+import { storyTagEffect } from "../active-effects/effect-factories.js";
 import { resolveEffect } from "../active-effects/effect-queries.js";
 import { clampTier, StatusTagData } from "../active-effects/status-tag-data.js";
 import {
@@ -150,6 +151,8 @@ export async function applySpendIntent(actor, intent) {
 						opt.entries?.length
 					) {
 						applied = await _applyInflict(opt, messageId, charge);
+					} else if (opt.toBackpack && opt.entries?.length) {
+						applied = await _applyToBackpack(actor, opt, charge);
 					} else {
 						applied = _applyDefault(opt);
 						charge(applied.power);
@@ -709,6 +712,25 @@ async function _applyScratchPicker(opt, charge) {
  */
 function _publicEffectName(effect, name) {
 	return effect?.system?.isHidden ? t("LITM.Ui.roll_concealed_tag") : name;
+}
+
+/**
+ * Create the named tags in the hero's backpack. The card still shows them;
+ * Power is billed only for the tags that were made.
+ */
+async function _applyToBackpack(actor, opt, charge) {
+	const made = [];
+	for (const entry of opt.entries) {
+		const [effect] =
+			(await actor?.system?.addStoryTag?.(
+				storyTagEffect({ name: entry.name, isSingleUse: entry.isSingleUse }),
+			)) ?? [];
+		if (effect) made.push(entry);
+	}
+	if (!made.length) return { power: 0, body: "" };
+	const applied = _applyDefault({ ...opt, entries: made });
+	charge(applied.power);
+	return applied;
 }
 
 function _applyDefault(opt) {

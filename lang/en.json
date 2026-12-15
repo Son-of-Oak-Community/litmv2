@@ -626,6 +626,7 @@
 			"consequences_only": "Consequences Only",
 			"consequences_only_hint": "When checked, this item represents only Consequences without an associated Threat.",
 			"context_remove_all_tags": "<span class='reference'>Right-Click</span> to remove all tags",
+			"create_to_backpack": "Into the Backpack",
 			"custom_role_placeholder": "Custom role…",
 			"deactivate_tag": "Deactivate Tag",
 			"decrease": "Decrease",

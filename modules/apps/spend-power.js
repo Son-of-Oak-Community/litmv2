@@ -199,6 +199,9 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 		const message = this.messageId ? game.messages.get(this.messageId) : null;
 		this.alreadySpent = message?.getFlag("litmv2", "spentPower") ?? 0;
 		this.power = this.totalPower - this.alreadySpent;
+		// A camp action's created tag is usually an item: it starts in the backpack.
+		this.campAction =
+			options.campAction ?? message?.rolls?.[0]?.litm?.type === "campAction";
 		this.spendingOptions = [
 			{
 				id: "create_recover_tag",
@@ -306,6 +309,8 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 				if (o.id === "scratch_tag") return { ...o, scratchGroups };
 				if (o.id === "reduce_status") return { ...o, statusGroups };
 				if (o.id === "inflict_status") return { ...o, targets: inflictTargets };
+				if (o.id === "create_recover_tag" && actor?.system?.backpackItem)
+					return { ...o, backpack: { toBackpack: this.campAction } };
 				return o;
 			});
 
@@ -1014,6 +1019,9 @@ export function parseSpendIntent(form, dialog) {
 		// Inflict's optional target chip — "" (post to chat) parses to null,
 		// which keeps the legacy draggable-chat-chip behavior. The uuid names
 		// the document: an unlinked token shares its world actor's id.
+		const createTarget = li.querySelector(
+			"input[name='create-target']:checked",
+		);
 		const inflictTarget = li.querySelector(
 			"input[name='inflict-target']:checked",
 		);
@@ -1025,6 +1033,7 @@ export function parseSpendIntent(form, dialog) {
 			hasTier,
 			draggable: !!option.draggable,
 			entries,
+			toBackpack: createTarget?.value === "backpack",
 			targetActorId: inflictTarget?.value || null,
 			targetActorUuid: inflictTarget?.dataset?.actorUuid || null,
 		});

@@ -1096,6 +1096,26 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 			});
 		});
 
+		// A backpack tag made during the camp (a camp action's crafted potion,
+		// say) goes into the next adventure: Pack Up keeps it unless the player
+		// unticks it (p.181: the Hero keeps one thing, "unless they create new
+		// ones through camp action"). One client writes it, the queue's owner,
+		// as the Narrator, so a hero who pressed Ready still gets it.
+		Hooks.on("createActiveEffect", (effect) => {
+			if (!ownsApplyQueue() || effect.type !== "story_tag") return;
+			const backpack = effect.parent;
+			const hero = backpack?.parent;
+			if (backpack?.type !== "backpack" || !hero) return;
+			const state = readState();
+			if (state?.phase !== "active" || state.packingUp) return;
+			if (!getCampingHeroes().some((h) => h.id === hero.id)) return;
+			enqueueOp("backpack-kept", {
+				heroId: hero.id,
+				effectId: effect.id,
+				kept: true,
+			});
+		});
+
 		// A copied or imported scene must not bring a running camp along: it
 		// would be a second session with the same campId, whose Pack Up sweeps
 		// the original's campsite tags.

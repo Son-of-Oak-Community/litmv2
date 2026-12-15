@@ -414,6 +414,11 @@ camp won't launch a Hero's camp action while any of theirs is waiting in
 chat (`awaitingNarrator`, `moderation.js`), nor does the sheet's Roll button
 touch it then. Closing its window without rolling, or that button, turns it
 back into a Quick roll.
+A story tag created in a camping hero's backpack while the camp runs (a camp
+action's crafted item) is added to `backpackKept` by the queue's owner, so
+Pack Up keeps it unless the player unticks it. Spend Power's "Create a tag" can
+put its tags there (`toBackpack`); it starts that way on a camp action's roll
+and its half-Power spend (`SpendPowerApp`'s `campAction`), on chat otherwise.
 
 ### Sockets
 
