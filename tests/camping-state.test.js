@@ -888,3 +888,37 @@ describe("periods applied as the camp moves on", () => {
 		expect(isLockedByReady(s, "camp-action-done", p0)).toBe(false);
 	});
 });
+
+describe("camp-undo: what a camp action changed, for Cancel", () => {
+	it("appends after the Rests already logged, whether or not the hero is Ready", () => {
+		const s = defaultCampingState();
+		s.restUndo = [{ kind: "unscratch", uuid: "a", name: "a" }];
+		const payload = {
+			heroId: "hero-1",
+			entries: [{ kind: "scratch", uuid: "b", name: "b" }],
+		};
+		s.heroStates = { "hero-1": { ready: true } };
+		expect(isLockedByReady(s, "camp-undo", payload)).toBe(false);
+		SETTERS["camp-undo"](s, payload);
+		expect(s.restUndo.map((e) => e.uuid)).toEqual(["a", "b"]);
+	});
+});
+
+describe("camp-undo: only for a camp action still made", () => {
+	it("drops entries of a slot the Narrator has reset", () => {
+		const s = defaultCampingState();
+		setActivity(s, "hero-1", 0, "campAction");
+		const entry = {
+			kind: "create",
+			uuid: "rope",
+			name: "rope",
+			heroId: "hero-1",
+			period: 0,
+		};
+		SETTERS["camp-undo"](s, { heroId: "hero-1", entries: [entry] });
+		expect(s.restUndo).toEqual([]);
+		s.heroStates["hero-1"].activities[0].campActionDone = true;
+		SETTERS["camp-undo"](s, { heroId: "hero-1", entries: [entry] });
+		expect(s.restUndo).toEqual([entry]);
+	});
+});

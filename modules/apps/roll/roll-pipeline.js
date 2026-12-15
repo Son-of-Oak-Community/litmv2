@@ -288,6 +288,7 @@ async function spendHalfPower({
 		actorId,
 		power: Math.ceil(totalPower / 2),
 		campAction: true,
+		campPeriod,
 	}).render(true);
 }
 
@@ -310,6 +311,24 @@ function relayScratch(tag, event, data) {
 	ui.notifications.warn(
 		game.i18n.format("LITM.Ui.scratch_needs_narrator", { tag: name }),
 	);
+}
+
+/**
+ * The tags a roll scratches once it lands: the burned one (only the first,
+ * the burn cap of p.158; the dialog also blocks a second) and every
+ * single-use tag it invoked. Camp actions log the same list for Cancel.
+ */
+export function tagsToScratch({
+	scratchedTags = [],
+	powerTags = [],
+	weaknessTags = [],
+}) {
+	return [
+		...scratchedTags.slice(0, 1),
+		...[...powerTags, ...weaknessTags].filter(
+			(tag) => tag.system?.isSingleUse ?? tag.isSingleUse,
+		),
+	];
 }
 
 /**
@@ -371,17 +390,8 @@ export async function processPostRollEffects({
 
 	if (!actor?.system) return;
 
-	// Burn cap: only the first scratched tag is actually scratched (p.158).
-	// Defense in depth: the dialog also blocks selecting a second.
-	if (scratchedTags.length > 0) {
-		await scratchTag(scratchedTags[0]);
-	}
-	const allUsedTags = [...powerTags, ...weaknessTags];
-	for (const tag of allUsedTags) {
-		if (tag.system?.isSingleUse ?? tag.isSingleUse) {
-			await scratchTag(tag);
-		}
-	}
+	for (const tag of tagsToScratch({ scratchedTags, powerTags, weaknessTags }))
+		await scratchTag(tag);
 	roll.options.isScratched = true;
 
 	// World setting: tables that house-rule when Improve is marked can turn

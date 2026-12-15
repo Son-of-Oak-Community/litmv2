@@ -506,6 +506,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			actorId: actor.id,
 			power: half,
 			campAction: true,
+			campPeriod: period,
 		}).render(true);
 	}
 

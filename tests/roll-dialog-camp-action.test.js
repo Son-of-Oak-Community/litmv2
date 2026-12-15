@@ -155,7 +155,13 @@ describe("spending half instead of rolling a camp action", () => {
 		async (tags, bonus, half) => {
 			await spendHalf(campDialog(tags, bonus));
 			expect(spendPower.opened).toEqual([
-				{ actorId: "hero", power: half, campAction: true, force: true },
+				{
+					actorId: "hero",
+					power: half,
+					campAction: true,
+					campPeriod: null,
+					force: true,
+				},
 			]);
 		},
 	);

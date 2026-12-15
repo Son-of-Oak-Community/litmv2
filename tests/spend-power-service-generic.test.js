@@ -3,6 +3,7 @@ import { postSpendChat } from "../modules/apps/spend-power.js";
 import {
 	applyActionSuccess,
 	applySpendIntent,
+	spendUndo,
 } from "../modules/apps/spend-power-service.js";
 import { StoryTagsStore } from "../modules/apps/story-tags/story-tags-store.js";
 import { makeTagStringRe } from "../modules/system/config.js";
@@ -139,6 +140,32 @@ describe("applySpendIntent: free-text options", () => {
 			body: "[healing potion!] [rope]",
 		});
 		expect(totalSpent).toBe(3);
+	});
+
+	it("keeps the results of options that landed when a later one throws", async () => {
+		const actor = hero();
+		actor.system.addStoryTag = vi
+			.fn()
+			.mockResolvedValueOnce([{ uuid: "made" }])
+			.mockRejectedValueOnce(new Error("rejected"));
+		const results = [];
+
+		await expect(
+			applySpendIntent(
+				actor,
+				spendIntent([
+					createOption([{ name: "rope", isSingleUse: false }], {
+						toBackpack: true,
+					}),
+					createOption([{ name: "torch", isSingleUse: false }], {
+						toBackpack: true,
+					}),
+				]),
+				results,
+			),
+		).rejects.toThrow("rejected");
+		expect(results).toHaveLength(1);
+		expect(results[0].created).toEqual([{ uuid: "made", name: undefined }]);
 	});
 
 	it("bills nothing for a backpack tag that could not be made (no backpack)", async () => {
@@ -470,5 +497,56 @@ describe("postSpendChat: the card each option posts", () => {
 			body: "<strong>Serpent</strong> [dazed-2]",
 			costLine: "2 LITM.Tags.power",
 		});
+	});
+});
+
+describe("spendUndo: what a camp action's Power changed, for Cancel", () => {
+	it("lists made, recovered and scratched tags, and names statuses as kept", () => {
+		const intent = {
+			options: [
+				{ optionId: "reduce_status", reductions: [{ name: "tired" }] },
+				{
+					optionId: "inflict_status",
+					targetActorId: "c1",
+					entries: [{ name: "scared" }],
+				},
+				{ optionId: "chat", entries: [{ name: "posted" }] },
+			],
+		};
+		const entries = spendUndo(intent, [
+			{
+				kind: "default",
+				optionId: "create_recover_tag",
+				power: 2,
+				created: [{ uuid: "p", name: "potion" }],
+			},
+			{
+				kind: "picker",
+				optionId: "recover_tag",
+				power: 2,
+				tags: [{ uuid: "r", name: "bow", isScratched: false }],
+			},
+			{
+				kind: "scratchPicker",
+				optionId: "scratch_tag",
+				power: 2,
+				tags: [
+					{ uuid: "s", name: "rope", isScratched: true },
+					{ name: "scene tag", isScratched: true },
+				],
+			},
+			{ kind: "statusPicker", optionId: "reduce_status", power: 1 },
+			{ kind: "default", optionId: "inflict_status", power: 1 },
+			{ kind: "default", optionId: "inflict_status", power: 0 },
+			{ kind: "default", optionId: "chat", power: 1 },
+		]);
+		expect(entries).toEqual([
+			{ kind: "create", uuid: "p", name: "potion" },
+			{ kind: "unscratch", uuid: "r", name: "bow" },
+			{ kind: "scratch", uuid: "s", name: "rope" },
+			{ kind: "kept", name: "scene tag" },
+			{ kind: "kept", name: "tired" },
+			{ kind: "kept", name: "scared" },
+		]);
 	});
 });

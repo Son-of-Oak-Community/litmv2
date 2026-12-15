@@ -195,6 +195,20 @@ export function setCampActionDone(state, heroId, period) {
 	if (slot?.activity === "campAction") slot.campActionDone = true;
 }
 
+/**
+ * Append what a camp action changed (its roll, its Power spend) to the undo
+ * log Cancel reads, after the Rests already there.
+ */
+export function addCampUndo(state, entries) {
+	if (!Array.isArray(entries)) return;
+	// A spend submitted after the Narrator reset its slot belongs to no action.
+	const done = (e) =>
+		!Number.isInteger(e.period) ||
+		!!state.heroStates?.[e.heroId]?.activities?.[e.period]?.campActionDone;
+	const kept = entries.filter(done);
+	if (kept.length) state.restUndo = [...(state.restUndo ?? []), ...kept];
+}
+
 export function setActivityDetail(state, heroId, period, detail) {
 	const h = ensureHeroState(state, heroId);
 	h.activities[period].campActionDetail = detail ?? "";
@@ -364,7 +378,12 @@ export function setReady(state, heroId, on, step) {
 /** True when an op would edit a hero who has pressed Ready. */
 export function isLockedByReady(state, key, payload) {
 	// The camp marks a finished camp action itself, Ready or not.
-	if (key === "ready" || key === "camp-action-done" || !payload?.heroId)
+	if (
+		key === "ready" ||
+		key === "camp-action-done" ||
+		key === "camp-undo" ||
+		!payload?.heroId
+	)
 		return false;
 	return !!state.heroStates?.[payload.heroId]?.ready;
 }
@@ -537,6 +556,7 @@ export const SETTERS = {
 		setActivity(s, heroId, period, activity),
 	"camp-action-done": (s, { heroId, period }) =>
 		setCampActionDone(s, heroId, period),
+	"camp-undo": (s, { entries }) => addCampUndo(s, entries),
 	"activity-detail": (s, { heroId, period, value }) =>
 		setActivityDetail(s, heroId, period, value),
 	// The Reflect picks use <select>s — the chosen theme id lands in

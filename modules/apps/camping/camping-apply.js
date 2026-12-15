@@ -720,6 +720,33 @@ export async function undoRest(undo) {
 				await effect.update({ "system.isScratched": true });
 			continue;
 		}
+		// What a camp action did (`recordCampUndo`).
+		if (entry.kind === "scratch") {
+			const effect = await foundry.utils.fromUuid(entry.uuid);
+			if (effect?.system?.isScratched)
+				await effect.update({ "system.isScratched": false });
+			continue;
+		}
+		if (entry.kind === "create") {
+			const effect = await foundry.utils.fromUuid(entry.uuid);
+			await effect?.delete();
+			continue;
+		}
+		if (entry.kind === "improve") {
+			const theme = await foundry.utils.fromUuid(entry.themeUuid);
+			const value = theme?.system?.improve?.value;
+			// Only the marks this roll made, and only while they are still there.
+			// At `before`, the mark was never written (no GM to relay it).
+			const marks = entry.marks ?? 1;
+			if (value === entry.before + marks)
+				await theme.update({ "system.improve.value": entry.before });
+			else if (value !== entry.before) skipped.push(entry.name);
+			continue;
+		}
+		if (entry.kind === "kept") {
+			skipped.push(entry.name);
+			continue;
+		}
 		const parent = entry.parentUuid
 			? await foundry.utils.fromUuid(entry.parentUuid)
 			: null;

@@ -257,9 +257,13 @@ Fellowship) opens a camp or sojourn for everyone:
    action: recover a fellowship tag, rephrase/revive a relationship, or create
    a new one. A period's Rest takes effect when the camp moves on, so a tag
    recovered in Period 1 can be invoked in Period 2; Reflect applies at Pack
-   Up. Cancelling the camp puts any Rest taken back. A Camp Action is
+   Up. Cancelling the camp puts any Rest taken back, and the tags camp actions
+   burned, used up, made, recovered or scratched (statuses they changed stay,
+   and the Narrator is told which). A Camp Action is
    a Detailed roll, always sent to the Narrator for approval, and can be
    rolled once; spending half its Power instead of rolling also uses it up.
+   The Narrator can change a camp action already made, after a confirmation:
+   what it did to tags is put back, and the Hero can make it again.
 3. **Pack up** — each Hero ticks the backpack tags they keep; the rest are
    put away. Tags added to a backpack during the camp start ticked. A tag made
    with a camp action's Power goes straight into the backpack unless you pick

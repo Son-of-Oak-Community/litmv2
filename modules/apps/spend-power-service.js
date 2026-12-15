@@ -67,10 +67,9 @@ function _resolveActor(uuid, id) {
  *   over the id, which an unlinked token shares with its world actor.
  * @returns {Promise<{ results: object[], totalSpent: number }>}
  */
-export async function applySpendIntent(actor, intent) {
+export async function applySpendIntent(actor, intent, results = []) {
 	const { options, messageId, targetActorId, targetActorUuid } = intent;
 	const presetTarget = _resolveActor(targetActorUuid, targetActorId);
-	const results = [];
 	let actionSpent = 0;
 	let genericSpent = 0;
 	// Bills Power the moment a write lands, not when its option returns: an
@@ -162,6 +161,7 @@ export async function applySpendIntent(actor, intent) {
 						optionId: opt.optionId,
 						power: applied.power,
 						body: applied.body,
+						...(applied.created && { created: applied.created }),
 					});
 					break;
 				}
@@ -588,6 +588,7 @@ async function _applyPicker(actor, opt, charge) {
 			name: _publicEffectName(effect, tagName),
 			type: effect.type,
 			isScratched: false,
+			uuid: effect.uuid,
 		});
 	}
 	return { power: cost * recovered, tags };
@@ -640,6 +641,7 @@ async function _applyScratchPicker(opt, charge) {
 			name: _publicEffectName(effect, tagName),
 			type: effect.type,
 			isScratched: true,
+			uuid: effect.uuid,
 		});
 		const price = scratchCost(cost, isSingleUse);
 		power += price;
@@ -715,22 +717,60 @@ function _publicEffectName(effect, name) {
 }
 
 /**
+ * What a Spend Power changed that Cancel can put back, for a camp action
+ * (`recordCampUndo`): created backpack tags, recovered and scratched tags.
+ * Statuses it gave or reduced are named only, as kept.
+ * @param {object} intent   The parsed intent
+ * @param {object[]} results  What `applySpendIntent` returned
+ * @returns {object[]}
+ */
+export function spendUndo(intent, results) {
+	const entries = [];
+	for (const result of results ?? []) {
+		for (const { uuid, name } of result.created ?? [])
+			entries.push({ kind: "create", uuid, name });
+		for (const tag of result.tags ?? []) {
+			// A scene tag has no document Cancel can reach: named, as kept.
+			if (!tag.uuid) {
+				entries.push({ kind: "kept", name: tag.name });
+				continue;
+			}
+			const kind = tag.isScratched ? "scratch" : "unscratch";
+			entries.push({ kind, uuid: tag.uuid, name: tag.name });
+		}
+		if (!result.power) continue;
+		const opt = intent.options.find((o) => o.optionId === result.optionId);
+		const names =
+			result.kind === "statusPicker"
+				? opt?.reductions?.map((r) => r.name)
+				: result.optionId === "inflict_status" && opt?.targetActorId
+					? opt?.entries?.map((e) => e.name)
+					: [];
+		for (const name of names ?? []) entries.push({ kind: "kept", name });
+	}
+	return entries;
+}
+
+/**
  * Create the named tags in the hero's backpack. The card still shows them;
  * Power is billed only for the tags that were made.
  */
 async function _applyToBackpack(actor, opt, charge) {
 	const made = [];
+	const created = [];
 	for (const entry of opt.entries) {
 		const [effect] =
 			(await actor?.system?.addStoryTag?.(
 				storyTagEffect({ name: entry.name, isSingleUse: entry.isSingleUse }),
 			)) ?? [];
-		if (effect) made.push(entry);
+		if (!effect) continue;
+		made.push(entry);
+		created.push({ uuid: effect.uuid, name: effect.name });
 	}
 	if (!made.length) return { power: 0, body: "" };
 	const applied = _applyDefault({ ...opt, entries: made });
 	charge(applied.power);
-	return applied;
+	return { ...applied, created };
 }
 
 function _applyDefault(opt) {

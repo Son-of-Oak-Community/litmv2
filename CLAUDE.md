@@ -399,7 +399,15 @@ marked in `appliedPeriods` before anything changes, its recap stored in
 `appliedRecap` and what it changed in `restUndo` (`snapshotRest`); Pack Up
 skips that Rest (a Hero with no stored recap there joined later: theirs is
 built), and Cancel puts it back (`undoRest`), leaving any status that changed
-again since, or whose name was given again. An applied period's Rest is
+again since, or whose name was given again. A camp action adds to the same
+log (`recordCampUndo`, op `camp-undo`): its roll's burned and single-use tags
+and Improve mark (`campRollUndo`, read in the `litm.roll` hook, before the
+post-roll bookkeeping), and its Power spend's created, recovered and scratched
+tags (`spendUndo`). Each is put back only while still as the camp left it;
+statuses changed with Power are only named in the warning. Entries carry the
+camp action's `heroId` and `period`: when the Narrator changes a slot already
+made (after a confirm), that slot's entries are put back and leave the log
+(`undoCampAction`), so it can be made again. An applied period's Rest is
 locked for everyone (`isLockedByPeriod`); a late Reflect or camp action can
 still be picked there. A timeline jump that passes a period holding a Rest
 asks first (`confirmSkippedRests`); Next never passes one.

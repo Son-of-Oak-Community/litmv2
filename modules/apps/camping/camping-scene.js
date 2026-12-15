@@ -2,9 +2,10 @@ import {
 	statusTagEffect,
 	storyTagEffect,
 } from "../../active-effects/effect-factories.js";
+import { themeForImprove } from "../../actor/hero/hero-data.js";
 import { campSceneLabel } from "../../hud/camping-hud.js";
 import { error, warn } from "../../logger.js";
-import { ACTOR_TYPES } from "../../system/config.js";
+import { ACTOR_TYPES, IMPROVE_MARKING_TAG_TYPES } from "../../system/config.js";
 import { ContentSources } from "../../system/content-sources.js";
 import { LitmSettings } from "../../system/settings.js";
 import { Sockets } from "../../system/sockets.js";
@@ -14,6 +15,7 @@ import {
 	localize as t,
 } from "../../utils.js";
 import { awaitingNarrator } from "../roll/moderation.js";
+import { tagsToScratch } from "../roll/roll-pipeline.js";
 import {
 	applyOperations,
 	buildOperations,
@@ -145,10 +147,46 @@ async function applyOpOnGM(key, payload, scene = campScene(), byGM = true) {
 		// Ready locks the player, not the Narrator.
 		if (!byGM && isLockedByReady(state, key, payload)) return;
 		if (isLockedByPeriod(state, key, payload, byGM)) return;
+		const { heroId, period } = payload ?? {};
+		const done = () =>
+			!!state.heroStates?.[heroId]?.activities?.[period]?.campActionDone;
+		const wasDone = key === "activity" && done();
 		setter(state, payload);
 		if (key === "active-step") return applyPassedPeriods(scene, state);
+		// Only when the change went through: `setActivity` can refuse it.
+		if (wasDone && !done()) return undoCampAction(scene, state, heroId, period);
 		await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
 	});
+}
+
+/**
+ * The Narrator changed a camp action that was already made: put back what it
+ * did (its entries in the undo log, `recordCampUndo`) so it can be made again
+ * without its burned tags staying burned. Runs inside the apply queue; the
+ * entries leave the log before anything changes, so a retry can't undo twice.
+ *
+ * shortcut: assumes no later Rest touched these tags. A tag this action burned
+ * that a later period's Rest recovered stays live here, and Cancel then
+ * re-scratches it from the Rest's entry; order the undo by time if it matters.
+ */
+async function undoCampAction(scene, state, heroId, period) {
+	const mine = (e) => e.heroId === heroId && e.period === period;
+	const entries = (state.restUndo ?? []).filter(mine);
+	state.restUndo = (state.restUndo ?? []).filter((e) => !mine(e));
+	await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
+	let kept;
+	try {
+		kept = await undoRest(entries);
+	} catch (err) {
+		error(`Redoing a camp action failed: ${err?.stack ?? err}`);
+		kept = entries.map((e) => e.name);
+	}
+	if (kept.length)
+		ui.notifications?.warn(
+			game.i18n.format("LITM.Ui.camping_reset_kept", {
+				names: kept.join(", "),
+			}),
+		);
 }
 
 /**
@@ -206,6 +244,75 @@ export function markCampActionDone(heroId, period) {
 	const bound = campScene();
 	const scene = waiting(bound) ? bound : game.scenes?.find?.(waiting);
 	if (scene) enqueueOp("camp-action-done", { heroId, period }, scene);
+}
+
+/**
+ * Add what a hero's camp action changed to its camp's undo log, so Cancel can
+ * put it back (`undoRest`). The camp is the running one that hero is in, found
+ * like `markCampActionDone`'s. No-op outside a camp: a Power spend after Pack
+ * Up is ordinary play.
+ * @param {string} heroId
+ * @param {object[]} entries  `{kind: "scratch"|"unscratch"|"create", uuid, name}`,
+ *   `{kind: "improve", themeUuid, before, name}` or `{kind: "kept", name}`
+ */
+export function recordCampUndo(heroId, entries, period) {
+	if (!heroId || !entries?.length) return;
+	// The slot, so resetting that camp action puts back only its own changes.
+	if (Number.isInteger(period))
+		entries = entries.map((e) => ({ ...e, heroId, period }));
+	// The camp whose slot this is (as `markCampActionDone` finds it): a hero
+	// can be in two scenes' camps.
+	const inCamp = (scene) => {
+		const state = readState(scene);
+		if (state?.phase !== "active") return false;
+		const hero = state.heroStates?.[heroId];
+		return Number.isInteger(period)
+			? hero?.activities?.[period]?.activity === "campAction"
+			: !!hero;
+	};
+	const bound = campScene();
+	const scene = inCamp(bound) ? bound : game.scenes?.find?.(inCamp);
+	if (scene) return enqueueOp("camp-undo", { heroId, entries }, scene);
+}
+
+/**
+ * What a camp action roll is about to change, read before its post-roll
+ * bookkeeping runs (`litm.roll` fires first): the burned tag, the single-use
+ * tags it uses up, and the Improve an invoked weakness marks.
+ * @param {object} litm  The roll's `litm` options
+ * @returns {object[]} Undo entries for {@link recordCampUndo}
+ */
+export function campRollUndo(litm) {
+	const entries = tagsToScratch(litm ?? {})
+		.filter((tag) => tag.uuid)
+		.map((tag) => ({ kind: "scratch", uuid: tag.uuid, name: tag.name }));
+	if (!LitmSettings.autoMarkImprove) return entries;
+	const hero = game.actors?.get(litm.actorId);
+	const marks = new Map();
+	for (const tag of litm.weaknessTags ?? []) {
+		if (!IMPROVE_MARKING_TAG_TYPES.has(tag.type)) continue;
+		const theme = themeForImprove(hero, tag)?.theme;
+		if (theme) marks.set(theme, (marks.get(theme) ?? 0) + 1);
+	}
+	for (const [theme, count] of marks) {
+		const before = theme.system?.improve?.value ?? 0;
+		// A full track or a nascent tag owed takes no mark Cancel could remove.
+		if (before >= CONFIG.litmv2.improveThreshold) continue;
+		if ((theme.system?.nascentTagsToOwe ?? 0) > 0) continue;
+		// Filling the track posts a Choose Improvement card Cancel can't take back.
+		if (before + count >= CONFIG.litmv2.improveThreshold) {
+			entries.push({ kind: "kept", name: theme.name });
+			continue;
+		}
+		entries.push({
+			kind: "improve",
+			themeUuid: theme.uuid,
+			before,
+			marks: count,
+			name: theme.name,
+		});
+	}
+	return entries;
 }
 
 /**
@@ -626,6 +733,20 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		const current =
 			state?.heroStates?.[heroId]?.activities?.[period]?.activity ?? null;
 		const next = current === requested ? null : requested;
+		// Changing a made camp action lets it be made again: ask, then its
+		// burned and made tags go back (`undoCampAction`).
+		const done =
+			state?.heroStates?.[heroId]?.activities?.[period]?.campActionDone;
+		if (done && next !== current) {
+			const name = foundry.utils.escapeHTML(
+				game.actors.get(heroId)?.name ?? "",
+			);
+			const ok = await foundry.applications.api.DialogV2.confirm({
+				window: { title: t("LITM.Ui.camping_reset_action_title") },
+				content: `<p>${game.i18n.format("LITM.Ui.camping_reset_action_body", { name })}</p>`,
+			});
+			if (!ok) return;
+		}
 		await enqueueOp("activity", { heroId, period, activity: next });
 	}
 
@@ -1127,7 +1248,10 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		// The roller's client: a camp action that landed is done.
 		Hooks.on("litm.roll", (roll) => {
 			const { type, actorId, campPeriod } = roll?.litm ?? {};
-			if (type === "campAction") markCampActionDone(actorId, campPeriod);
+			if (type !== "campAction") return;
+			// Done first: the log only takes a slot that is done (`addCampUndo`).
+			markCampActionDone(actorId, campPeriod);
+			recordCampUndo(actorId, campRollUndo(roll.litm), campPeriod);
 		});
 		Hooks.on("litm.camping.open", ({ sceneId } = {}) => {
 			LitmCampingScene.open({ sceneId });

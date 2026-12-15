@@ -22,7 +22,11 @@ import { localize as t } from "../utils.js";
 import { adjustCounter, readVariableTiers } from "./counter-controls.js";
 import { mitigationPreselect } from "./mitigation.js";
 import { collectScratchableTags } from "./scratch-sources.js";
-import { applySpendIntent, scratchCost } from "./spend-power-service.js";
+import {
+	applySpendIntent,
+	scratchCost,
+	spendUndo,
+} from "./spend-power-service.js";
 import { collectReducibleStatuses } from "./status-sources.js";
 import { parseQuickAddInput } from "./story-tags/story-tag-helpers.js";
 import { StoryTagsStore } from "./story-tags/story-tags-store.js";
@@ -202,6 +206,8 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 		// A camp action's created tag is usually an item: it starts in the backpack.
 		this.campAction =
 			options.campAction ?? message?.rolls?.[0]?.litm?.type === "campAction";
+		this.campPeriod =
+			options.campPeriod ?? message?.rolls?.[0]?.litm?.campPeriod ?? null;
 		this.spendingOptions = [
 			{
 				id: "create_recover_tag",
@@ -781,7 +787,21 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 	static async #onSubmit(_event, form, _formData) {
 		const actor = game.actors.get(this.actorId);
 		const intent = parseSpendIntent(form, this);
-		const { results } = await applySpendIntent(actor, intent);
+		// Filled as each option lands: a spend that fails partway still logs
+		// what it already changed, for Cancel.
+		const results = [];
+		try {
+			await applySpendIntent(actor, intent, results);
+		} finally {
+			if (this.campAction) {
+				const { recordCampUndo } = await import("./camping/camping-scene.js");
+				recordCampUndo(
+					this.actorId,
+					spendUndo(intent, results),
+					this.campPeriod,
+				);
+			}
+		}
 		await postSpendChat(actor, intent, results);
 	}
 }

@@ -16,10 +16,12 @@ import {
 	getCampingHeroes,
 } from "../modules/apps/camping/camping-context.js";
 import {
+	campRollUndo,
 	enqueueOp,
 	enrichThreats,
 	LitmCampingScene,
 	liveIds,
+	recordCampUndo,
 } from "../modules/apps/camping/camping-scene.js";
 import {
 	defaultCampingState,
@@ -27,6 +29,7 @@ import {
 } from "../modules/apps/camping/camping-state.js";
 import { error, warn } from "../modules/logger.js";
 import { ContentSources } from "../modules/system/content-sources.js";
+import { LitmSettings } from "../modules/system/settings.js";
 import { Sockets } from "../modules/system/sockets.js";
 import { withFlags } from "./__helpers__/flags.js";
 import { setGM, setPlayer } from "./__helpers__/users.js";
@@ -112,6 +115,7 @@ beforeEach(() => {
 	ContentSources.createStoryTags.mockResolvedValue([]);
 	setGM();
 	game.users.activeGM = game.user;
+	getCampingHeroes.mockReturnValue([]);
 	globalThis.canvas = { scene: null };
 });
 
@@ -1409,6 +1413,10 @@ describe("moving past a period", () => {
 // A timeline jump that passes a period applies its Rest for good, so the
 // Narrator is asked first; Next only ever leaves the current period.
 describe("jumping ahead past a Rest", () => {
+	afterEach(() => {
+		delete game.users.some;
+	});
+
 	it("asks first, naming the resting Heroes, and stays put on No", async () => {
 		const state = defaultCampingState();
 		state.phase = "active";
@@ -1430,5 +1438,204 @@ describe("jumping ahead past a Rest", () => {
 		expect(confirm).toHaveBeenCalledTimes(1);
 		expect(confirm.mock.calls[0][0].content).toContain("Gerrin");
 		expect(sessionOf(scene).activeStep).toBe("period1");
+	});
+});
+
+describe("campRollUndo: what a camp action roll will change", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("logs the burned tag, single-use tags, and a weakness's Improve mark", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(true);
+		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };
+		const theme = {
+			type: "theme",
+			uuid: "Theme.t",
+			name: "Hunter",
+			parent: {},
+			system: { improve: { value: 1 } },
+		};
+		foundry.utils.fromUuidSync = vi.fn((uuid) =>
+			uuid === "W" ? { parent: theme } : null,
+		);
+
+		const entries = campRollUndo({
+			actorId: "hero",
+			scratchedTags: [
+				{ uuid: "B", name: "bow" },
+				{ uuid: "B2", name: "second" },
+			],
+			powerTags: [
+				{ uuid: "S", name: "potion", isSingleUse: true },
+				{ uuid: "P", name: "plain" },
+			],
+			weaknessTags: [{ uuid: "W", name: "slow", type: "weakness_tag" }],
+		});
+
+		expect(entries).toEqual([
+			{ kind: "scratch", uuid: "B", name: "bow" },
+			{ kind: "scratch", uuid: "S", name: "potion" },
+			{
+				kind: "improve",
+				themeUuid: "Theme.t",
+				before: 1,
+				marks: 1,
+				name: "Hunter",
+			},
+		]);
+	});
+
+	it("logs two weaknesses of one theme as two marks, and a track they fill as kept", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(true);
+		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };
+		const low = {
+			type: "theme",
+			uuid: "T1",
+			name: "Low",
+			parent: {},
+			system: { improve: { value: 0 } },
+		};
+		const high = {
+			type: "theme",
+			uuid: "T2",
+			name: "High",
+			parent: {},
+			system: { improve: { value: 2 } },
+		};
+		const parents = { W1: low, W2: low, W3: high };
+		foundry.utils.fromUuidSync = vi.fn((uuid) => ({ parent: parents[uuid] }));
+		const weak = (uuid) => ({ uuid, name: uuid, type: "weakness_tag" });
+
+		const entries = campRollUndo({
+			weaknessTags: [weak("W1"), weak("W2"), weak("W3")],
+		});
+
+		expect(entries).toEqual([
+			{ kind: "improve", themeUuid: "T1", before: 0, marks: 2, name: "Low" },
+			{ kind: "kept", name: "High" },
+		]);
+	});
+
+	it("logs no Improve when the table marks it by hand", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(false);
+		const tags = {
+			weaknessTags: [{ uuid: "W", name: "slow", type: "weakness_tag" }],
+		};
+		expect(campRollUndo(tags)).toEqual([]);
+	});
+});
+
+describe("the Narrator changes a camp action already made", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	it("puts back only that slot's changes, and frees the slot", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 0, "campAction");
+		state.heroStates["hero-1"].activities[0].campActionDone = true;
+		state.restUndo = [
+			{ kind: "unscratch", uuid: "Rest", name: "rested" },
+			{
+				kind: "scratch",
+				uuid: "Burned",
+				name: "bow",
+				heroId: "hero-1",
+				period: 0,
+			},
+			{
+				kind: "scratch",
+				uuid: "Other",
+				name: "rope",
+				heroId: "hero-1",
+				period: 1,
+			},
+		];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		const burned = {
+			system: { isScratched: true },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "Burned" ? burned : null,
+		);
+
+		await enqueueOp("activity", {
+			heroId: "hero-1",
+			period: 0,
+			activity: null,
+		});
+
+		expect(burned.update).toHaveBeenCalledWith({ "system.isScratched": false });
+		expect(sessionOf(scene).restUndo.map((e) => e.uuid)).toEqual([
+			"Rest",
+			"Other",
+		]);
+		expect(
+			sessionOf(scene).heroStates["hero-1"].activities[0].campActionDone,
+		).toBe(false);
+	});
+});
+
+describe("the Narrator's change refused by the camp", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	it("puts nothing back when the slot stays a camp action made", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 1, "reflect");
+		setActivity(state, "hero-1", 0, "campAction");
+		state.heroStates["hero-1"].activities[0].campActionDone = true;
+		state.restUndo = [
+			{
+				kind: "scratch",
+				uuid: "Burned",
+				name: "bow",
+				heroId: "hero-1",
+				period: 0,
+			},
+		];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+
+		// Reflect is already taken in Period 2, so the setter refuses it.
+		await enqueueOp("activity", {
+			heroId: "hero-1",
+			period: 0,
+			activity: "reflect",
+		});
+
+		expect(foundry.utils.fromUuid).not.toHaveBeenCalled();
+		expect(sessionOf(scene).restUndo).toHaveLength(1);
+	});
+});
+
+describe("recordCampUndo: the camp that holds the slot", () => {
+	afterEach(() => {
+		delete game.scenes.find;
+	});
+
+	it("logs into the camp whose slot it is, not the bound one the hero is also in", async () => {
+		const bound = defaultCampingState();
+		bound.phase = "active";
+		setActivity(bound, "hero-1", 0, "reflect");
+		const other = defaultCampingState();
+		other.phase = "active";
+		setActivity(other, "hero-1", 0, "campAction");
+		other.heroStates["hero-1"].activities[0].campActionDone = true;
+		const sceneA = fakeScene({ id: "scene-a", camping: bound });
+		const sceneB = fakeScene({ id: "scene-b", camping: other });
+		canvas.scene = sceneA;
+		game.scenes.find = (fn) => [sceneA, sceneB].find(fn);
+
+		await recordCampUndo(
+			"hero-1",
+			[{ kind: "scratch", uuid: "x", name: "x" }],
+			0,
+		);
+
+		expect(sessionOf(sceneA).restUndo).toEqual([]);
+		expect(sessionOf(sceneB).restUndo).toEqual([
+			{ kind: "scratch", uuid: "x", name: "x", heroId: "hero-1", period: 0 },
+		]);
 	});
 });

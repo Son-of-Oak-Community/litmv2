@@ -1,4 +1,12 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import {
 	applyOperations,
 	buildOperations,
@@ -1523,5 +1531,91 @@ describe("snapshotRest / undoRest — Cancel puts a taken Rest back", () => {
 		expect(await undoRest(undo)).toEqual(["Exhausted"]);
 		expect(parent.createEmbeddedDocuments).not.toHaveBeenCalled();
 		foundry.utils.fromUuid.mockReset();
+	});
+});
+
+describe("undoRest — what a camp action changed", () => {
+	afterEach(() => {
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	const tag = (isScratched) => ({
+		system: { isScratched },
+		update: vi.fn(async () => {}),
+		delete: vi.fn(async () => {}),
+	});
+
+	it("un-scratches a burned tag, deletes a made one, takes back the Improve mark", async () => {
+		const burned = tag(true);
+		const made = tag(false);
+		const theme = {
+			system: { improve: { value: 2 } },
+			update: vi.fn(async () => {}),
+		};
+		const docs = { burned, made, theme };
+		foundry.utils.fromUuid.mockImplementation(
+			async (uuid) => docs[uuid] ?? null,
+		);
+
+		const skipped = await undoRest([
+			{ kind: "scratch", uuid: "burned", name: "Bow" },
+			{ kind: "create", uuid: "made", name: "Potion" },
+			{ kind: "improve", themeUuid: "theme", before: 1, name: "Hunter" },
+			{ kind: "kept", name: "Wounded" },
+		]);
+
+		expect(burned.update).toHaveBeenCalledWith({ "system.isScratched": false });
+		expect(made.delete).toHaveBeenCalled();
+		expect(theme.update).toHaveBeenCalledWith({ "system.improve.value": 1 });
+		expect(skipped).toEqual(["Wounded"]);
+	});
+
+	it("leaves a tag recovered since, and names an Improve track that moved on", async () => {
+		const recovered = tag(false);
+		const theme = {
+			name: "Hunter",
+			system: { improve: { value: 0 } },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "t" ? recovered : uuid === "theme" ? theme : null,
+		);
+
+		const skipped = await undoRest([
+			{ kind: "scratch", uuid: "t", name: "Bow" },
+			{ kind: "improve", themeUuid: "theme", before: 2, name: "Hunter" },
+			{ kind: "create", uuid: "gone", name: "Potion" },
+		]);
+
+		expect(recovered.update).not.toHaveBeenCalled();
+		expect(theme.update).not.toHaveBeenCalled();
+		expect(skipped).toEqual(["Hunter"]);
+	});
+});
+
+describe("undoRest — Improve marks", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	it("takes back several marks at once, and says nothing for a mark never written", async () => {
+		const two = {
+			system: { improve: { value: 2 } },
+			update: vi.fn(async () => {}),
+		};
+		const none = {
+			system: { improve: { value: 1 } },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(
+			async (uuid) => ({ two, none })[uuid],
+		);
+
+		const skipped = await undoRest([
+			{ kind: "improve", themeUuid: "two", before: 0, marks: 2, name: "Two" },
+			{ kind: "improve", themeUuid: "none", before: 1, name: "None" },
+		]);
+
+		expect(two.update).toHaveBeenCalledWith({ "system.improve.value": 0 });
+		expect(none.update).not.toHaveBeenCalled();
+		expect(skipped).toEqual([]);
 	});
 });
