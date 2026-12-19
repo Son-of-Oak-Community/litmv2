@@ -641,7 +641,11 @@ async function submitExpand({
 		return;
 	}
 	const newCurrentQuest = `${fd.thisQuest ?? ""}`.trim();
-	if (!newCurrentQuest) {
+	const oldQuest = `${theme.system?.quest?.description ?? ""}`.trim();
+	if (
+		!newCurrentQuest ||
+		newCurrentQuest.toLowerCase() === oldQuest.toLowerCase()
+	) {
 		ui.notifications?.warn(t("LITM.Ui.evolution_expand_quest_required"));
 		return;
 	}

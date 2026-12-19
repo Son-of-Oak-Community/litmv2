@@ -590,6 +590,18 @@ describe("Expand: the theme stays and another is replaced", () => {
 		return { theme, target, wizard, actor };
 	};
 
+	it("refuses to keep the theme's Quest unchanged", async () => {
+		const { theme, target, wizard } = setup();
+
+		await confirm(wizard, expandForm({ thisQuest: " old QUEST " }));
+
+		expect(ui.notifications.warn).toHaveBeenCalledWith(
+			"LITM.Ui.evolution_expand_quest_required",
+		);
+		expect(theme.update).not.toHaveBeenCalled();
+		expect(target.update).not.toHaveBeenCalled();
+	});
+
 	it("resets the theme's Milestone, rewrites its Quest and keeps the rest", async () => {
 		const { theme, wizard } = setup();
 
