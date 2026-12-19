@@ -206,6 +206,65 @@ describe("Evolve: the theme carries on", () => {
 	});
 });
 
+describe("Evolve: a Milestone renews the theme", () => {
+	it("restores its scratched tags, the title tag included", async () => {
+		const theme = fakeTheme();
+		theme.effects[0].system.isScratched = true;
+		theme.effects[1].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
+			{ _id: "Wanderer-title", "system.isScratched": false },
+			{ _id: "Wanderer-p0", "system.isScratched": false },
+		]);
+	});
+
+	it("restores them only once the Evolve is done", async () => {
+		const theme = fakeTheme();
+		theme.effects[1].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		const unscratch =
+			theme.updateEmbeddedDocuments.mock.invocationCallOrder.at(-1);
+		expect(unscratch).toBeGreaterThan(theme.update.mock.invocationCallOrder[0]);
+	});
+
+	it("restores the Milestone theme's scratched tags when an Expand is done", async () => {
+		const theme = fakeTheme();
+		theme.effects[1].system.isScratched = true;
+		const target = fakeTheme({ name: "Drifter" });
+		const { wizard } = wizardOn(theme, { others: [target] });
+
+		await confirm(wizard, {
+			mode: "expand",
+			expandTarget: "Drifter",
+			thisQuest: "A new road",
+			name: "Pathfinder",
+			themebook: "New Book",
+			level: "adventure",
+			quest: "Find the way",
+			weakness: "Reckless",
+		});
+
+		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
+			{ _id: "Wanderer-p0", "system.isScratched": false },
+		]);
+		expect(
+			theme.updateEmbeddedDocuments.mock.invocationCallOrder[0],
+		).toBeGreaterThan(target.update.mock.invocationCallOrder[0]);
+	});
+});
+
 describe("Evolve: trading tags for Promise", () => {
 	it("deletes the traded tags and marks one more Promise for each", async () => {
 		const theme = fakeTheme({ power: 4, weakness: 2 });

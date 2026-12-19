@@ -46,6 +46,7 @@ import {
 import {
 	kitTagEffects,
 	kitThemeUpdate,
+	restoreScratchedTags,
 	wipeNonTitleTagEffects,
 } from "./theme-template.js";
 
@@ -273,6 +274,9 @@ async function applyExpansion({
 		oldName: targetTheme.name,
 		newWeakness,
 	});
+
+	// 3) The Expand is finished: the Milestone theme's scratched tags return.
+	await restoreScratchedTags(currentTheme);
 }
 
 /**
@@ -509,6 +513,9 @@ async function applyTransformation({
 	if (promiseGained > 0) {
 		await applyPromiseToActor(actor, promiseGained);
 	}
+
+	// The Evolve is finished: its scratched tags return.
+	if (mode === "evolve") await restoreScratchedTags(theme);
 
 	Hooks.callAll("litm.themeAdvanced", actor, theme, {
 		...update,

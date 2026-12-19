@@ -77,6 +77,20 @@ describe("applyThemeTemplate", () => {
 		expect(theme.effects.map((e) => e.name)).toEqual(["Blank title"]);
 	});
 
+	it("copies a kit's scratched tag unscratched", async () => {
+		const kit = fakeTheme({ name: "Kit" });
+		kit.effects[1].toObject = () => ({
+			name: "Kit power",
+			type: "power_tag",
+			system: { isTitleTag: false, isScratched: true },
+		});
+		const theme = fakeTheme();
+
+		await applyThemeTemplate({ theme, source: kit });
+
+		expect(created(theme)[0].system.isScratched).toBe(false);
+	});
+
 	it("takes a themebook's name, type and fixed Might, with a placeholder weakness", async () => {
 		const book = fakeItem({ name: "Destiny", type: "themebook" });
 		book.system = { theme_level: "greatness", isFellowship: false };
@@ -93,6 +107,20 @@ describe("applyThemeTemplate", () => {
 		const tags = created(theme);
 		expect(tags).toHaveLength(1);
 		expect(tags[0].type).toBe("weakness_tag");
+	});
+
+	it("unscratches the title tag the theme keeps", async () => {
+		const book = fakeItem({ name: "People", type: "themebook" });
+		book.system = { theme_level: "origin" };
+		const theme = fakeTheme();
+		theme.effects[0].system.isScratched = true;
+		const titleId = theme.effects[0].id;
+
+		await applyThemeTemplate({ theme, source: book });
+
+		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
+			{ _id: titleId, "system.isScratched": false },
+		]);
 	});
 
 	it("keeps the theme's Might for a variable themebook", async () => {

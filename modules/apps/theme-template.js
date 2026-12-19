@@ -43,6 +43,22 @@ export async function wipeNonTitleTagEffects(theme, { onDeleted } = {}) {
 			{ _id: titleTag.id, "system.question": null },
 		]);
 	}
+	// The new theme starts with its title tag unscratched.
+	await restoreScratchedTags(theme);
+}
+
+/**
+ * Unscratch every scratched tag on the theme, as a Milestone evolution
+ * does. No-op when none is scratched.
+ * @param {Item} theme
+ */
+export async function restoreScratchedTags(theme) {
+	const updates = [...theme.effects]
+		.filter((e) => e.system?.isScratched)
+		.map((e) => ({ _id: e.id, "system.isScratched": false }));
+	if (updates.length) {
+		await theme.updateEmbeddedDocuments("ActiveEffect", updates);
+	}
 }
 
 /**
@@ -80,6 +96,8 @@ export function kitTagEffects(kit) {
 		if (!isPower && !isWeakness) continue;
 		const obj = eff.toObject();
 		delete obj._id;
+		// A new theme starts with all its tags unscratched.
+		if (obj.system) obj.system.isScratched = false;
 		toCreate.push(obj);
 	}
 	return toCreate;
