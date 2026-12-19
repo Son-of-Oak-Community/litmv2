@@ -104,6 +104,33 @@ async function confirm(wizard, form) {
 	await ThemeEvolutionWizard.DEFAULT_OPTIONS.actions.confirm.call(wizard);
 }
 
+/** Drop a themebook named `name` on the wizard, as from the sidebar. */
+async function dropBook(wizard, name) {
+	let drop;
+	foundry.applications.ux = {
+		...originalUx,
+		DragDrop: {
+			implementation: class {
+				constructor(options) {
+					drop = options.callbacks.drop;
+				}
+			},
+		},
+		TextEditor: {
+			implementation: {
+				getDragEventData: () => ({ type: "Item", uuid: "Item.book" }),
+			},
+		},
+	};
+	void wizard._dragDrop;
+	foundry.utils.fromUuid.mockResolvedValueOnce({
+		type: "themebook",
+		name,
+		system: { description: "<p>Of roads.</p>" },
+	});
+	await drop({});
+}
+
 /** An Evolve form: a new title and a new themebook. */
 const evolveForm = (extra = {}) => ({
 	mode: "evolve",
@@ -262,6 +289,37 @@ describe("Evolve: a Milestone renews the theme", () => {
 		expect(
 			theme.updateEmbeddedDocuments.mock.invocationCallOrder[0],
 		).toBeGreaterThan(target.update.mock.invocationCallOrder[0]);
+	});
+});
+
+describe("Evolve: a new themebook brings its description", () => {
+	it("takes the description of a themebook dropped on the wizard", async () => {
+		const theme = fakeTheme();
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "New Book");
+
+		await confirm(wizard, evolveForm());
+
+		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
+			"<p>Of roads.</p>",
+		);
+	});
+
+	// Dropping the book the theme already has, say to change only its Might,
+	// must not overwrite the description the player wrote.
+	it("keeps the description when the dropped themebook is the theme's own", async () => {
+		const theme = fakeTheme();
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "Old Book");
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		expect(theme.update.mock.calls[0][0]).not.toHaveProperty(
+			"system.description",
+		);
 	});
 });
 
@@ -548,18 +606,20 @@ describe("Expand: the theme stays and another is replaced", () => {
 
 	it("replaces the chosen theme with a nascent one", async () => {
 		const { target, wizard } = setup({ power: 3, weakness: 2 });
+		await dropBook(wizard, "Old Book");
 
-		await confirm(wizard, expandForm());
+		await confirm(wizard, expandForm({ themebook: "Old Book" }));
 
 		expect(target.update).toHaveBeenCalledWith(
 			expect.objectContaining({
 				name: "Pathfinder",
-				"system.themebook": "New Book",
+				"system.themebook": "Old Book",
 				"system.level": "adventure",
 				"system.quest.description": "Find the way",
 				"system.specialImprovements": [],
 				"system.nascentImprovements": 2,
 				"system.nascentPending": 0,
+				"system.description": "<p>Of roads.</p>",
 			}),
 		);
 		// Only its title tag is left, and the one new weakness tag is added.

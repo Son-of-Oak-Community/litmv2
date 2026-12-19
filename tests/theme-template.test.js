@@ -123,6 +123,18 @@ describe("applyThemeTemplate", () => {
 		]);
 	});
 
+	it("takes the themebook's description", async () => {
+		const book = fakeItem({ name: "People", type: "themebook" });
+		book.system = { theme_level: "origin", description: "<p>Kin.</p>" };
+		const theme = fakeTheme();
+
+		await applyThemeTemplate({ theme, source: book });
+
+		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
+			"<p>Kin.</p>",
+		);
+	});
+
 	it("keeps the theme's Might for a variable themebook", async () => {
 		const book = fakeItem({ name: "Companion", type: "themebook" });
 		book.system = { theme_level: "variable", isFellowship: false };

@@ -120,7 +120,7 @@ export function themebookThemeUpdate(book, theme) {
 			fixed && fixed !== "variable"
 				? fixed
 				: theme.system?.level || getDefaultThemeLevel(),
-		"system.description": "",
+		"system.description": book.system?.description ?? "",
 		"system.quest.description": "",
 		"system.quest.tracks.milestone.value": 0,
 		"system.quest.tracks.abandon.value": 0,
