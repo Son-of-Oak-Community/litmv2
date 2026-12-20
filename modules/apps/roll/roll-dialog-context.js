@@ -161,12 +161,14 @@ export function rollLookClass(look) {
  * @param {boolean} opts.isOwner   Whether the viewer owns the rolling actor
  * @param {Set<string>} [opts.positiveSuggestedIds]  Tag ids the linked action suggests as helpful
  * @param {Set<string>} [opts.negativeSuggestedIds]  Tag ids the linked action suggests as hindering
+ * @param {Set<string>} [opts.usedInActionIds]  Tag uuids the action invoked; a Reaction marks them (p.162)
  * @returns {(tag: object) => object}
  */
 export function makeTagDecorator({
 	isOwner,
 	positiveSuggestedIds = new Set(),
 	negativeSuggestedIds = new Set(),
+	usedInActionIds = new Set(),
 	actableActorIds = null,
 }) {
 	const currentUserId = game.user.id;
@@ -246,6 +248,8 @@ export function makeTagDecorator({
 					: undefined,
 			isPositiveSuggestion: positiveSuggestedIds.has(tagId),
 			isNegativeSuggestion: negativeSuggestedIds.has(tagId),
+			// Not locked: the roller may still pick it, after a confirm.
+			isUsedInAction: usedInActionIds.has(tag.uuid ?? tagId),
 			// Hidden by itself, or with its actor's sidebar column.
 			hiddenFromPlayers:
 				isGM &&

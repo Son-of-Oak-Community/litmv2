@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	actionTagUuids,
 	formatMitigationEffects,
 	mitigationBannerText,
 	mitigationPreselect,
@@ -70,5 +71,23 @@ describe("mitigationPreselect", () => {
 	});
 	it("returns null for a missing context", () => {
 		expect(mitigationPreselect(null, "h1")).toBe(null);
+	});
+});
+
+describe("actionTagUuids", () => {
+	it("collects every invoked tag's uuid once, skipping entries without one", () => {
+		const litm = {
+			powerTags: [{ uuid: "A" }, { uuid: "B" }],
+			weaknessTags: [{ uuid: "C" }],
+			scratchedTags: [{ uuid: "A" }],
+			positiveStatuses: [{ uuid: "D" }],
+			negativeStatuses: [{ name: "no uuid" }],
+		};
+		expect(actionTagUuids(litm)).toEqual(["A", "B", "C", "D"]);
+	});
+
+	it("is empty without a roll", () => {
+		expect(actionTagUuids(null)).toEqual([]);
+		expect(actionTagUuids({})).toEqual([]);
 	});
 });

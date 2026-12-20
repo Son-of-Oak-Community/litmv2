@@ -46,3 +46,29 @@ export function mitigationPreselect(mitigation, _rollingActorId) {
 		tagOwnerId: mitigation.targetActorId ?? null,
 	};
 }
+
+/**
+ * Uuids of every tag and status the action invoked (Core Book p.162): they
+ * already played their part in the Consequences, so the Reaction that
+ * immediately follows can't invoke them again ("no double dip").
+ * @param {object|null|undefined} litm  The action roll's `roll.litm`
+ * @returns {string[]}
+ */
+export function actionTagUuids(litm) {
+	if (!litm) return [];
+	const lists = [
+		litm.scratchedTags,
+		litm.powerTags,
+		litm.weaknessTags,
+		litm.positiveStatuses,
+		litm.negativeStatuses,
+	];
+	return [
+		...new Set(
+			lists
+				.flatMap((l) => l ?? [])
+				.map((t) => t.uuid)
+				.filter(Boolean),
+		),
+	];
+}

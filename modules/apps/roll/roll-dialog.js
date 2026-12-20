@@ -785,7 +785,68 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	 */
 	setMitigation(context) {
 		this.#mitigation = context || null;
+		this.#confirmedReuse.clear();
+		this.#reuseGeneration++;
 		if (this.rendered) this.render();
+	}
+
+	/** Reaction tags the roller already confirmed reusing (this client only). */
+	#confirmedReuse = new Set();
+
+	/** Tags whose reuse confirm is open; a second click waits for it. */
+	#pendingReuse = new Set();
+
+	/** Bumped when a Reaction starts or the roll resets: a late OK is dropped. */
+	#reuseGeneration = 0;
+
+	/** Tag uuids the action invoked; marked in its Reaction (p.162). */
+	get #usedInActionIds() {
+		return new Set(
+			this.type === "mitigate" ? (this.#mitigation?.usedTagIds ?? []) : [],
+		);
+	}
+
+	/**
+	 * Selecting a tag the action already invoked ("double dip", p.162) asks
+	 * first. True when this selection must be confirmed; asked once per tag
+	 * per Reaction.
+	 */
+	#needsReuseConfirm(id, value) {
+		return (
+			!!value &&
+			!this.getSelection(id).state &&
+			!this.#confirmedReuse.has(id) &&
+			this.#usedInActionIds.has(id)
+		);
+	}
+
+	async #confirmReuse(id) {
+		if (this.#pendingReuse.has(id)) return false;
+		this.#pendingReuse.add(id);
+		const generation = this.#reuseGeneration;
+		try {
+			return await this.#askReuse(id, generation);
+		} finally {
+			this.#pendingReuse.delete(id);
+		}
+	}
+
+	async #askReuse(id, generation) {
+		const ok = await foundry.applications.api.DialogV2.confirm({
+			window: { title: t("LITM.Ui.reaction_double_dip_title") },
+			content: `<p>${game.i18n.format("LITM.Ui.reaction_double_dip_content", {
+				name: foundry.utils.escapeHTML(
+					foundry.utils.fromUuidSync(id, { strict: false })?.name ?? "",
+				),
+			})}</p>`,
+			no: { default: true },
+			rejectClose: false,
+		});
+		// The Reaction may have been rolled, reset or switched while asking.
+		if (!ok || generation !== this.#reuseGeneration || this.type !== "mitigate")
+			return false;
+		this.#confirmedReuse.add(id);
+		return true;
 	}
 
 	/** @returns {{narratorUserId: string, narratorName: string}|null} */
@@ -920,6 +981,9 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#sacrificeThemeId = null;
 		this.#sacrificeStatusName = "";
 		this.#mitigation = null;
+		// A confirm still open from the last Reaction must not pick in this call.
+		this.#reuseGeneration++;
+		this.#confirmedReuse.clear();
 		this.rollName = title || "";
 		this.#actionUuid = actionUuid || null;
 		this.#actionDoc = null;
@@ -974,7 +1038,12 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// Mitigation context only makes sense for a reaction; drop it when the
 		// player switches away so no stale "Reacting to…" banner survives.
 		// A Sacrifice set aside for now keeps it, to go back to.
-		if (type !== "mitigate" && type !== "sacrifice") this.#mitigation = null;
+		if (type !== "mitigate" && type !== "sacrifice") {
+			this.#mitigation = null;
+			// A confirm still open for it must not pick once the move is back.
+			this.#reuseGeneration++;
+			this.#confirmedReuse.clear();
+		}
 		// Likewise the sojourn bonus belongs to a camp action only.
 		if (type !== "campAction") {
 			this.#sojournBonus = 0;
@@ -1342,6 +1411,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			isOwner,
 			positiveSuggestedIds,
 			negativeSuggestedIds,
+			usedInActionIds: this.#usedInActionIds,
 			actableActorIds: actable,
 		});
 
@@ -2143,6 +2213,19 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			return;
 		}
 
+		// No double dip (p.162): the action's own tags ask before the Reaction
+		// takes them. Reverted now, re-run with the same value on OK.
+		if (this.#needsReuseConfirm(id, value)) {
+			this.#revertTagChange(target, existingSel.state);
+			this.#confirmReuse(id).then((ok) => {
+				if (!ok) return;
+				target.value = value;
+				this._onTagChange({ target });
+				if (!target.isConnected && this.rendered) this.render();
+			});
+			return;
+		}
+
 		// One tag per Hero in an Acting Together roll (p.157).
 		if (this.#blocksHeroTagCap(id, value)) {
 			this.#revertTagChange(target, existingSel.state);
@@ -2273,6 +2356,22 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// the Hero's own power tags (p.76), which puts a narrator-stamped row on
 		// that Hero's sheet — clicking it there must not drop the invocation.
 		if (!this.#canModifyTag(this.getSelection(tagId), tagId)) return;
+		if (this.#needsReuseConfirm(tagId, state)) {
+			this.#confirmReuse(tagId).then((ok) => {
+				if (!ok) return;
+				this.setCharacterTagState(tagId, state);
+				if (this.rendered) this.render();
+			});
+			return;
+		}
+		// Re-checked here: a burn made while the confirm was open counts (p.158).
+		if (
+			state === "scratched" &&
+			findBurnedSelection(this.#selectionMap, tagId)
+		) {
+			ui.notifications.warn(t("LITM.Ui.burn_cap_warning"));
+			return;
+		}
 		if (this.#blocksHeroTagCap(tagId, state)) return;
 		const contributorId = state ? game.user.id : null;
 		this.setSelection(
@@ -2302,6 +2401,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#sojournBonus = 0;
 		this.#campPeriod = null;
 		this.#mitigation = null;
+		this.#reuseGeneration++;
+		this.#confirmedReuse.clear();
 		this.#narratorCall = null;
 		this.#participantIds = [];
 		this.rollName = "";

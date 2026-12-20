@@ -13,6 +13,7 @@ import {
 	gatherSidebarConsequences,
 } from "./consequence-sources.js";
 import { adjustCounter, readVariableTiers } from "./counter-controls.js";
+import { actionTagUuids } from "./mitigation.js";
 import { stripActorPrefix } from "./spend-power-service.js";
 import { StoryTagsStore } from "./story-tags/story-tags-store.js";
 import { getTargetCandidates } from "./target-picker.js";
@@ -276,6 +277,8 @@ export class ApplyActionMenuApp extends foundry.applications.api.HandlebarsAppli
 								effects: result.applied ?? [],
 								sourceLabel: footerLabel,
 								targetActorId: actor?.id ?? null,
+								// What the action invoked: marked in the Reaction, reuse asks first (p.162).
+								usedTagIds: actionTagUuids(message.rolls?.[0]?.litm),
 							},
 						},
 					},

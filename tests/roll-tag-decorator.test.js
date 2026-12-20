@@ -44,4 +44,25 @@ describe("makeTagDecorator", () => {
 			game.actors.get = get;
 		}
 	});
+
+	it("marks the action's own tags in its Reaction without locking them", () => {
+		setPlayer();
+		const decorate = makeTagDecorator({
+			isOwner: true,
+			usedInActionIds: new Set(["Actor.h.ActiveEffect.used"]),
+		});
+		const used = decorate({
+			id: "used",
+			uuid: "Actor.h.ActiveEffect.used",
+			type: "power_tag",
+		});
+		const other = decorate({
+			id: "other",
+			uuid: "Actor.h.ActiveEffect.other",
+			type: "power_tag",
+		});
+		expect(used.isUsedInAction).toBe(true);
+		expect(used.locked).toBe(false);
+		expect(other.isUsedInAction).toBe(false);
+	});
 });

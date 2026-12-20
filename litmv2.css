@@ -3817,6 +3817,12 @@ section.standard-form.litm-theme-browser-body {
 	background: transparent;
 }
 
+/* Invoked by the action this Reaction follows (p.162): reads as locked, but
+   stays clickable — selecting it asks first. */
+.litm--roll-dialog-tag.is-used-in-action:not(.is-selected) {
+	opacity: 0.6;
+}
+
 .litm--roll-dialog-tag litm-super-checkbox {
 	display: inline-flex;
 	align-items: center;
