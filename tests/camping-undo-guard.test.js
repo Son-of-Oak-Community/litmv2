@@ -38,6 +38,7 @@ const docs = {
 	"E.otherTag": effect("E.otherTag", "story_tag", other),
 	"E.otherPower": effect("E.otherPower", "power_tag", otherTheme),
 	"E.status": effect("E.status", "status_tag", hero),
+	"E.otherBond": effect("E.otherBond", "relationship_tag", other),
 	"T.mine": heroTheme,
 	"T.other": otherTheme,
 	"T.fellow": fellowTheme,
@@ -133,6 +134,39 @@ describe("acceptPlayerUndo: what a player's camp action could have recorded", ()
 				{ kind: "kept", name: "Sharp", heroId: "other", source: { evil: 1 } },
 			]),
 		).toEqual([{ heroId: "hero", name: "Sharp", kind: "kept" }]);
+	});
+});
+
+// Filip, 2026-12-20: Cancel undoes what a helping Hero lent.
+describe("acceptPlayerUndo: a helping Hero in the same camp", () => {
+	const withCamp = (entries, campHeroIds) =>
+		acceptPlayerUndo(entries, { heroId: "hero", resolve, campHeroIds });
+	const lent = [
+		{ kind: "scratch", uuid: "E.otherBond", name: "Old friend" },
+		{ kind: "improve", themeUuid: "T.other", before: 0, name: "Their theme" },
+	];
+
+	it("keeps their used-up relationship tag and their Improve mark", () => {
+		expect(withCamp(lent, ["hero", "other"]).map((e) => e.name)).toEqual([
+			"Old friend",
+			"Their theme",
+		]);
+	});
+
+	it("drops both when that Hero is not in the camp", () => {
+		expect(withCamp(lent, ["hero"])).toEqual([]);
+	});
+
+	it("still drops a recovery or a power tag on them", () => {
+		expect(
+			withCamp(
+				[
+					{ kind: "unscratch", uuid: "E.otherBond" },
+					{ kind: "scratch", uuid: "E.otherPower" },
+				],
+				["hero", "other"],
+			),
+		).toEqual([]);
 	});
 });
 

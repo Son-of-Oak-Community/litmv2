@@ -154,7 +154,8 @@ async function applyOpOnGM(
 	const setter = SETTERS[key];
 	if (!setter || !scene) return;
 	if (!byGM) {
-		payload = guardPlayerOp(key, payload, sender);
+		const campHeroIds = Object.keys(readState(scene)?.heroStates ?? {});
+		payload = guardPlayerOp(key, payload, sender, campHeroIds);
 		if (!payload) return;
 	}
 	return enqueueApply(async () => {
@@ -190,7 +191,7 @@ async function applyOpOnGM(
  * camp action could have made them (`acceptPlayerUndo`).
  * @returns {object|null} The payload to apply, or null to drop the op
  */
-export function guardPlayerOp(key, payload, sender) {
+export function guardPlayerOp(key, payload, sender, campHeroIds = []) {
 	if (key === "active-step") return null;
 	if (key !== "camp-undo" && key !== "camp-action-done") return payload;
 	const hero = game.actors?.get(payload?.heroId);
@@ -203,6 +204,7 @@ export function guardPlayerOp(key, payload, sender) {
 	const entries = acceptPlayerUndo(payload.entries, {
 		heroId: hero.id,
 		resolve,
+		campHeroIds,
 	});
 	return entries.length ? { ...payload, entries } : null;
 }

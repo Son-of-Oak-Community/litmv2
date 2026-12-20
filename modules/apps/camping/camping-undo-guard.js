@@ -11,6 +11,10 @@
  * (`scratch-sources.js`) or recovering one on its Hero or the Fellowship; a
  * story tag it made in its own backpack or on the Hero; an Improve mark on
  * its own or the Fellowship's theme; and names it could not take back.
+ * A Hero in the same camp who helped (CLAUDE.md, Helping Each Other) may have
+ * lent a single-use relationship tag or a weakness, so a used-up
+ * relationship tag and an Improve mark on that Hero count too (Filip,
+ * 2026-12-20: Cancel undoes them).
  * Anything else is dropped, and what is kept is rebuilt from known fields.
  */
 
@@ -37,10 +41,18 @@ const nameOf = (entry) => `${entry?.name ?? ""}`.slice(0, 200);
  * @param {object} context
  * @param {string} context.heroId  The Hero the packet names (the sender owns it)
  * @param {(uuid: string) => object|null} context.resolve  Sync uuid lookup
+ * @param {Iterable<string>} [context.campHeroIds]  Heroes in this camp, who
+ *   may have helped
  * @returns {object[]} Entries rebuilt from known fields
  */
-export function acceptPlayerUndo(entries, { heroId, resolve }) {
+export function acceptPlayerUndo(
+	entries,
+	{ heroId, resolve, campHeroIds = [] },
+) {
 	if (!Array.isArray(entries) || !heroId) return [];
+	const helpers = new Set(campHeroIds);
+	const isHelper = (actor) =>
+		actor?.type === "hero" && actor.id !== heroId && helpers.has(actor.id);
 	const kept = [];
 	for (const entry of entries) {
 		const base = { heroId, name: nameOf(entry) };
@@ -57,8 +69,14 @@ export function acceptPlayerUndo(entries, { heroId, resolve }) {
 				const actor = owningActor(effect);
 				const ours = actor?.id === heroId || actor?.type === "fellowship";
 				// Only a scratched story tag may sit on another actor.
+				const lentAndUsed =
+					entry.kind === "scratch" &&
+					effect.type === "relationship_tag" &&
+					isHelper(actor);
 				const reachable =
-					ours || (entry.kind === "scratch" && effect.type === "story_tag");
+					ours ||
+					lentAndUsed ||
+					(entry.kind === "scratch" && effect.type === "story_tag");
 				if (!reachable) break;
 				kept.push({ ...base, kind: entry.kind, uuid: effect.uuid });
 				break;
@@ -75,7 +93,12 @@ export function acceptPlayerUndo(entries, { heroId, resolve }) {
 				const theme = resolve(entry.themeUuid);
 				if (theme?.documentName !== "Item" || theme.type !== "theme") break;
 				const actor = owningActor(theme);
-				if (actor?.id !== heroId && actor?.type !== "fellowship") break;
+				if (
+					actor?.id !== heroId &&
+					actor?.type !== "fellowship" &&
+					!isHelper(actor)
+				)
+					break;
 				const { before, marks = 1 } = entry;
 				if (!Number.isInteger(before) || before < 0) break;
 				if (!Number.isInteger(marks) || marks < 1) break;

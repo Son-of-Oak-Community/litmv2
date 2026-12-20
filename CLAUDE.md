@@ -412,7 +412,9 @@ made tag only while it keeps its name), each on its own, so one that fails is
 named and the rest still go back; statuses changed with Power are only named
 in the warning. `camp-undo` is client input the GM acts on: from a non-GM it
 is taken only for a Hero the sender owns, and only the entries that Hero's
-camp action could have made (`guardPlayerOp`, `acceptPlayerUndo`);
+camp action could have made (`guardPlayerOp`, `acceptPlayerUndo`), which
+includes a relationship tag a helping Hero in the same camp lent and used up,
+and an Improve mark on that Hero's theme;
 `camp-action-done` needs the same owner, and `active-step` comes from a
 Narrator only. Entries carry the
 camp action's `heroId` and `period`: when the Narrator changes a slot already
