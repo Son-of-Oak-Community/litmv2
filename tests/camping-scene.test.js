@@ -633,6 +633,50 @@ describe("scene binding", () => {
 			expect(sceneB.setFlag).not.toHaveBeenCalled();
 		});
 
+		// PR #243 review: a player could plant entries the GM acts on at Cancel.
+		it("drops a player's undo entry naming a document their camp action never made", async () => {
+			game.users.get = vi.fn((id) =>
+				id === "p2" ? { id: "p2", isGM: false } : null,
+			);
+			game.actors.get = vi.fn((id) =>
+				id === "hero" ? { id: "hero", testUserPermission: () => true } : null,
+			);
+			foundry.utils.fromUuidSync = vi.fn(() => ({
+				documentName: "ActiveEffect",
+				type: "power_tag",
+				uuid: "Actor.other.Item.t.ActiveEffect.e",
+				parent: { documentName: "Actor", id: "other" },
+			}));
+
+			await hook("litm.camping.saveOp")({
+				key: "camp-undo",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: {
+					heroId: "hero",
+					entries: [
+						{ kind: "create", uuid: "Actor.other.Item.t.ActiveEffect.e" },
+					],
+				},
+			});
+
+			expect(sessionOf(sceneA).restUndo ?? []).toEqual([]);
+		});
+
+		it("drops a player's step change", async () => {
+			game.users.get = vi.fn(() => ({ id: "p2", isGM: false }));
+			sceneA.flags.litmv2.camping.activeStep = "setup";
+
+			await hook("litm.camping.saveOp")({
+				key: "active-step",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: { value: "pack-up" },
+			});
+
+			expect(sceneA.setFlag).not.toHaveBeenCalled();
+		});
+
 		it("is ignored by a GM that is not the active one", async () => {
 			game.users.activeGM = { id: "other-gm" };
 
@@ -1442,6 +1486,58 @@ describe("jumping ahead past a Rest", () => {
 	});
 });
 
+// PR #243 review: Next applied and locked a Rest the Narrator had not filled in.
+describe("Next past a Rest with nothing chosen", () => {
+	afterEach(() => {
+		delete game.users.filter;
+	});
+
+	const restingIn = (period) => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		state.activeStep = `period${period + 1}`;
+		setActivity(state, "hero-1", period, "rest");
+		return state;
+	};
+
+	beforeEach(() => {
+		getCampingHeroes.mockReturnValue([
+			{ id: "hero-1", name: "Gerrin", testUserPermission: () => false },
+		]);
+		foundry.utils.escapeHTML ??= (s) => s;
+		game.users.filter = () => [];
+	});
+
+	it("asks first, naming the Hero, and stays put on No", async () => {
+		const scene = fakeScene({ camping: restingIn(0) });
+		canvas.scene = scene;
+		const confirm = vi
+			.spyOn(foundry.applications.api.DialogV2, "confirm")
+			.mockResolvedValue(false);
+
+		await actions["next-step"]();
+
+		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(confirm.mock.calls[0][0].content).toContain("Gerrin");
+		expect(sessionOf(scene).activeStep).toBe("period1");
+	});
+
+	it("moves on without asking once something is chosen for the Rest", async () => {
+		const state = restingIn(0);
+		state.heroStates["hero-1"].activities[0].restRecoverTagIds = ["tag-1"];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		const confirm = vi
+			.spyOn(foundry.applications.api.DialogV2, "confirm")
+			.mockResolvedValue(false);
+
+		await actions["next-step"]();
+
+		expect(confirm).not.toHaveBeenCalled();
+		expect(sessionOf(scene).activeStep).not.toBe("period1");
+	});
+});
+
 describe("unreadyNotice: who the Narrator is told is not ready", () => {
 	const user = (id, active, isGM = false) => ({ id, active, isGM });
 	const heroOwnedBy = (id, name, ...ownerIds) => ({
@@ -1610,6 +1706,52 @@ describe("the Narrator changes a camp action already made", () => {
 		expect(
 			sessionOf(scene).heroStates["hero-1"].activities[0].campActionDone,
 		).toBe(false);
+	});
+});
+
+describe("redoing a camp action whose burned tag a later Rest recovered", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	// PR #243 review: Cancel then re-scratched the tag from the Rest's entry,
+	// though it was live before the camp.
+	it("drops that Rest's recovery from the log, so Cancel leaves the tag live", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 0, "campAction");
+		state.heroStates["hero-1"].activities[0].campActionDone = true;
+		state.restUndo = [
+			{ kind: "unscratch", uuid: "Bow", name: "bow (earlier Rest)" },
+			{
+				kind: "scratch",
+				uuid: "Bow",
+				name: "bow",
+				heroId: "hero-1",
+				period: 0,
+			},
+			{ kind: "unscratch", uuid: "Bow", name: "bow (later Rest)" },
+			{ kind: "unscratch", uuid: "Rope", name: "rope" },
+		];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		const bow = {
+			system: { isScratched: false },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "Bow" ? bow : null,
+		);
+
+		await enqueueOp("activity", {
+			heroId: "hero-1",
+			period: 0,
+			activity: null,
+		});
+
+		expect(bow.update).not.toHaveBeenCalled();
+		expect(sessionOf(scene).restUndo.map((e) => e.name)).toEqual([
+			"bow (earlier Rest)",
+			"rope",
+		]);
 	});
 });
 

@@ -30,6 +30,7 @@ import {
 	setThirdPeriod,
 	setType,
 	stepOrder,
+	unfinishedRestHeroIds,
 } from "../modules/apps/camping/camping-state.js";
 
 describe("defaultCampingState", () => {
@@ -920,5 +921,29 @@ describe("camp-undo: only for a camp action still made", () => {
 		s.heroStates["hero-1"].activities[0].campActionDone = true;
 		SETTERS["camp-undo"](s, { heroId: "hero-1", entries: [entry] });
 		expect(s.restUndo).toEqual([entry]);
+	});
+});
+
+describe("unfinishedRestHeroIds: a Rest about to be applied with nothing chosen", () => {
+	const camp = () => {
+		const s = defaultCampingState();
+		s.activeStep = "period1";
+		setActivity(s, "a", 0, "rest");
+		setActivity(s, "b", 0, "rest");
+		setActivity(s, "c", 1, "rest");
+		return s;
+	};
+
+	it("names the resting Heroes of the periods the move applies, unless something is chosen", () => {
+		const s = camp();
+		s.heroStates.b.activities[0].restChoices = { st: { action: "expire" } };
+		expect(unfinishedRestHeroIds(s, "period2")).toEqual(["a"]);
+		expect(unfinishedRestHeroIds(s, "qualityTime").sort()).toEqual(["a", "c"]);
+	});
+
+	it("skips a period already applied", () => {
+		const s = camp();
+		s.appliedPeriods = [0];
+		expect(unfinishedRestHeroIds(s, "period2")).toEqual([]);
 	});
 });

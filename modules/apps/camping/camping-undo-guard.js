@@ -1,0 +1,88 @@
+/**
+ * The camp's undo log is written from what clients send (`camp-undo`), and the
+ * active GM acts on it at Cancel or a redo: deletes, unscratches, rewrites
+ * Improve. So a non-GM sender's entries are judged on the GM, by the documents
+ * they name, never by the sender's claim (CLAUDE.md, Sockets: "The owner judges
+ * every packet by its server-attested sender").
+ *
+ * A player's camp action can only have recorded what `campRollUndo` and
+ * `spendUndo` produce: a tag it scratched or recovered, a story tag it made in
+ * its own Hero's backpack or on the Hero, an Improve mark on its own or the
+ * Fellowship's theme, and names it could not take back. Anything else is
+ * dropped, and what is kept is rebuilt from known fields only.
+ */
+
+const SCRATCHABLE_TAG_TYPES = new Set([
+	"power_tag",
+	"story_tag",
+	"fellowship_tag",
+	"relationship_tag",
+]);
+
+/** The actor a document sits on: itself, or the actor holding its item. */
+function owningActor(doc) {
+	let current = doc;
+	while (current && current.documentName !== "Actor") current = current.parent;
+	return current ?? null;
+}
+
+const nameOf = (entry) => `${entry?.name ?? ""}`.slice(0, 200);
+
+/**
+ * Keep only the entries a player's camp action could have recorded for
+ * `heroId`.
+ * @param {object[]} entries  The sent entries
+ * @param {object} context
+ * @param {string} context.heroId  The Hero the packet names (the sender owns it)
+ * @param {(uuid: string) => object|null} context.resolve  Sync uuid lookup
+ * @returns {object[]} Entries rebuilt from known fields
+ */
+export function acceptPlayerUndo(entries, { heroId, resolve }) {
+	if (!Array.isArray(entries) || !heroId) return [];
+	const kept = [];
+	for (const entry of entries) {
+		const base = { heroId, name: nameOf(entry) };
+		if (Number.isInteger(entry?.period)) base.period = entry.period;
+		switch (entry?.kind) {
+			case "kept":
+				kept.push({ ...base, kind: "kept" });
+				break;
+			case "scratch":
+			case "unscratch": {
+				const effect = resolve(entry.uuid);
+				if (effect?.documentName !== "ActiveEffect") break;
+				if (!SCRATCHABLE_TAG_TYPES.has(effect.type)) break;
+				kept.push({ ...base, kind: entry.kind, uuid: effect.uuid });
+				break;
+			}
+			case "create": {
+				const effect = resolve(entry.uuid);
+				if (effect?.documentName !== "ActiveEffect") break;
+				if (effect.type !== "story_tag") break;
+				if (owningActor(effect)?.id !== heroId) break;
+				kept.push({ ...base, kind: "create", uuid: effect.uuid });
+				break;
+			}
+			case "improve": {
+				const theme = resolve(entry.themeUuid);
+				if (theme?.documentName !== "Item" || theme.type !== "theme") break;
+				const actor = owningActor(theme);
+				if (actor?.id !== heroId && actor?.type !== "fellowship") break;
+				const { before, marks = 1 } = entry;
+				if (!Number.isInteger(before) || before < 0) break;
+				if (!Number.isInteger(marks) || marks < 1) break;
+				kept.push({
+					...base,
+					kind: "improve",
+					themeUuid: theme.uuid,
+					before,
+					marks,
+				});
+				break;
+			}
+			default:
+				break;
+		}
+	}
+	return kept;
+}

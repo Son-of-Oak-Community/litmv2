@@ -6,6 +6,7 @@ import {
 } from "../../active-effects/status-tag-data.js";
 import { parseTagString } from "../../item/action/tag-string.js";
 import { markImprove } from "../../item/theme/nascent-theme.js";
+import { error } from "../../logger.js";
 import { completeTrackUpdate, fireTrackCompletion } from "../../system/chat.js";
 import { Sockets } from "../../system/sockets.js";
 import { findFellowshipTheme, getStoryTagSidebar } from "../../utils.js";
@@ -703,79 +704,167 @@ export function snapshotRest(operations) {
 }
 
 /**
+ * The scene flag is readable by every player, and a hidden status must never
+ * reach the player it is hidden from (CLAUDE.md). So a hidden status's undo
+ * entry leaves the flag as an opaque placeholder, and the entry itself stays
+ * in the browser of the GM who applied the Rest (as a roll draft does,
+ * `#persistDraft`). Cancel on another GM's client names it as kept.
+ * @param {object[]} entries  From `snapshotRest`
+ * @returns {{visible: object[], hidden: object[]}}
+ */
+export function splitHiddenUndo(entries) {
+	const visible = [];
+	const hidden = [];
+	for (const entry of entries ?? []) {
+		if (entry.kind === "status" && entry.source?.system?.isHidden) {
+			hidden.push(entry);
+			visible.push({ kind: "status", hidden: true, key: hiddenKey(entry) });
+		} else visible.push(entry);
+	}
+	return { visible, hidden };
+}
+
+const hiddenKey = (entry) => `${entry.parentUuid}.${entry.id}`;
+const storageKey = (campId) => `litmv2.campHiddenUndo.${campId}`;
+
+/** Add `entries` to this browser's hidden undo store for the camp. */
+export function storeHiddenUndo(campId, entries) {
+	if (!campId || !entries?.length) return;
+	try {
+		const stored = readHiddenUndo(campId);
+		for (const entry of entries) stored[hiddenKey(entry)] = entry;
+		globalThis.localStorage?.setItem(
+			storageKey(campId),
+			JSON.stringify(stored),
+		);
+	} catch (err) {
+		error(`Saving a hidden status's undo failed: ${err?.stack ?? err}`);
+	}
+}
+
+/** This browser's hidden undo entries for the camp, by placeholder key. */
+export function readHiddenUndo(campId) {
+	if (!campId) return {};
+	try {
+		return (
+			JSON.parse(
+				globalThis.localStorage?.getItem(storageKey(campId)) ?? "{}",
+			) ?? {}
+		);
+	} catch {
+		return {};
+	}
+}
+
+export function clearHiddenUndo(campId) {
+	if (!campId) return;
+	try {
+		globalThis.localStorage?.removeItem(storageKey(campId));
+	} catch {
+		// Storage unavailable: nothing was stored either.
+	}
+}
+
+/**
  * Put back what `snapshotRest` recorded. A status changed again since Rest
  * touched it is left alone, so Cancel never overwrites play that came after;
  * its name is returned for the Narrator. A recovered tag that was scratched
  * again since (invoked in a roll) is already as it was.
  *
+ * @param {object[]} undo  The log, as the scene flag holds it
+ * @param {object} [hidden]  This browser's hidden entries (`readHiddenUndo`)
  * @returns {Promise<string[]>} Names of the statuses left as they are.
  */
-export async function undoRest(undo) {
-	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export async function undoRest(undo, hidden = {}) {
 	const skipped = [];
-	for (const entry of [...(undo ?? [])].reverse()) {
-		if (entry.kind === "unscratch") {
-			const effect = await foundry.utils.fromUuid(entry.uuid);
-			if (effect && !effect.system?.isScratched)
-				await effect.update({ "system.isScratched": true });
-			continue;
+	// Each entry on its own: one that throws (its document deleted mid-way, say)
+	// is named to the Narrator, and the rest are still put back.
+	for (let entry of [...(undo ?? [])].reverse()) {
+		if (entry?.hidden) {
+			entry = hidden[entry.key];
+			if (!entry) {
+				skipped.push(game.i18n.localize("LITM.Ui.camping_hidden_status"));
+				continue;
+			}
 		}
-		// What a camp action did (`recordCampUndo`).
-		if (entry.kind === "scratch") {
-			const effect = await foundry.utils.fromUuid(entry.uuid);
-			if (effect?.system?.isScratched)
-				await effect.update({ "system.isScratched": false });
-			continue;
-		}
-		if (entry.kind === "create") {
-			const effect = await foundry.utils.fromUuid(entry.uuid);
-			await effect?.delete();
-			continue;
-		}
-		if (entry.kind === "improve") {
-			const theme = await foundry.utils.fromUuid(entry.themeUuid);
-			const value = theme?.system?.improve?.value;
-			// Only the marks this roll made, and only while they are still there.
-			// At `before`, the mark was never written (no GM to relay it).
-			const marks = entry.marks ?? 1;
-			if (value === entry.before + marks)
-				await theme.update({ "system.improve.value": entry.before });
-			else if (value !== entry.before) skipped.push(entry.name);
-			continue;
-		}
-		if (entry.kind === "kept") {
-			skipped.push(entry.name);
-			continue;
-		}
-		const parent = entry.parentUuid
-			? await foundry.utils.fromUuid(entry.parentUuid)
-			: null;
-		const current = parent?.effects?.get(entry.id);
-		// Never changed (an apply that failed before reaching it): nothing to do.
-		if (current && same(current.system?.tiers, entry.source.system?.tiers))
-			continue;
-		// A removed status comes back only if nothing took its name since (a
-		// camp action giving the same status makes a new one, with a new id).
-		const renamed = (e) =>
-			e.type === "status_tag" &&
-			e.name?.toLowerCase() === entry.name?.toLowerCase();
-		const untouched =
-			entry.after === null
-				? !current && ![...(parent?.effects?.values?.() ?? [])].some(renamed)
-				: !!current && same(current.system?.tiers, entry.after);
-		if (!parent || !untouched) {
-			skipped.push(entry.name);
-			continue;
-		}
-		if (current) {
-			await current.update({ "system.tiers": entry.source.system.tiers });
-		} else {
-			await parent.createEmbeddedDocuments("ActiveEffect", [entry.source], {
-				keepId: true,
-			});
+		try {
+			await undoEntry(entry, skipped);
+		} catch (err) {
+			error(`Undoing "${entry?.name}" failed: ${err?.stack ?? err}`);
+			skipped.push(entry?.name ?? "?");
 		}
 	}
 	return skipped;
+}
+
+async function undoEntry(entry, skipped) {
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	if (entry.kind === "unscratch") {
+		const effect = await foundry.utils.fromUuid(entry.uuid);
+		if (effect && !effect.system?.isScratched)
+			await effect.update({ "system.isScratched": true });
+		return;
+	}
+	// What a camp action did (`recordCampUndo`).
+	if (entry.kind === "scratch") {
+		const effect = await foundry.utils.fromUuid(entry.uuid);
+		if (effect?.system?.isScratched)
+			await effect.update({ "system.isScratched": false });
+		return;
+	}
+	if (entry.kind === "create") {
+		const effect = await foundry.utils.fromUuid(entry.uuid);
+		if (!effect) return;
+		// Renamed since it was made: play went on with it, so it stays.
+		if (entry.name && effect.name !== entry.name) {
+			skipped.push(entry.name);
+			return;
+		}
+		await effect.delete();
+		return;
+	}
+	if (entry.kind === "improve") {
+		const theme = await foundry.utils.fromUuid(entry.themeUuid);
+		const value = theme?.system?.improve?.value;
+		// Only the marks this roll made, and only while they are still there.
+		// At `before`, the mark was never written (no GM to relay it).
+		const marks = entry.marks ?? 1;
+		if (value === entry.before + marks)
+			await theme.update({ "system.improve.value": entry.before });
+		else if (value !== entry.before) skipped.push(entry.name);
+		return;
+	}
+	if (entry.kind === "kept") {
+		skipped.push(entry.name);
+		return;
+	}
+	const parent = entry.parentUuid
+		? await foundry.utils.fromUuid(entry.parentUuid)
+		: null;
+	const current = parent?.effects?.get(entry.id);
+	// Never changed (an apply that failed before reaching it): nothing to do.
+	if (current && same(current.system?.tiers, entry.source.system?.tiers))
+		return;
+	// A removed status comes back only if nothing took its name since (a
+	// camp action giving the same status makes a new one, with a new id).
+	const renamed = (e) =>
+		e.type === "status_tag" &&
+		e.name?.toLowerCase() === entry.name?.toLowerCase();
+	const untouched =
+		entry.after === null
+			? !current && ![...(parent?.effects?.values?.() ?? [])].some(renamed)
+			: !!current && same(current.system?.tiers, entry.after);
+	if (!parent || !untouched) {
+		skipped.push(entry.name);
+		return;
+	}
+	if (current) {
+		await current.update({ "system.tiers": entry.source.system.tiers });
+	} else {
+		await parent.createEmbeddedDocuments("ActiveEffect", [entry.source], {
+			keepId: true,
+		});
+	}
 }
 
 function groupByParent(map, parent, payload) {

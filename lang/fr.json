@@ -401,7 +401,6 @@
 			"camping_campsite_tags_hint": "Utilisez [nom] pour les tags, [nom-N] pour les statuts et [nom!] pour les tags à usage unique. Commencer le camp les ajoute à la scène.",
 			"camping_campsite_tags_locked_hint": "Modifiez les autres tags de scène dans la barre latérale Tags.",
 			"camping_campsite_tags_placeholder": "[feu réconfortant] [toit sec]",
-			"camping_cancel_confirm": "Abandonner ce camp pour tout le monde ? Les choix des Héros et les tags du lieu seront perdus, et rien ne sera appliqué.",
 			"camping_cancel_title": "Annuler le camp",
 			"camping_change": "Modifier",
 			"camping_duration_days": "Jours (+1 Pouvoir)",

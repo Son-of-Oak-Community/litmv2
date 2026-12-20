@@ -10,8 +10,12 @@ import {
 import {
 	applyOperations,
 	buildOperations,
+	clearHiddenUndo,
 	parseCampsiteEntries,
+	readHiddenUndo,
 	snapshotRest,
+	splitHiddenUndo,
+	storeHiddenUndo,
 	undoRest,
 } from "../modules/apps/camping/camping-apply.js";
 import {
@@ -1539,7 +1543,8 @@ describe("undoRest — what a camp action changed", () => {
 		foundry.utils.fromUuid.mockReset();
 	});
 
-	const tag = (isScratched) => ({
+	const tag = (isScratched, name) => ({
+		name,
 		system: { isScratched },
 		update: vi.fn(async () => {}),
 		delete: vi.fn(async () => {}),
@@ -1547,7 +1552,7 @@ describe("undoRest — what a camp action changed", () => {
 
 	it("un-scratches a burned tag, deletes a made one, takes back the Improve mark", async () => {
 		const burned = tag(true);
-		const made = tag(false);
+		const made = tag(false, "Potion");
 		const theme = {
 			system: { improve: { value: 2 } },
 			update: vi.fn(async () => {}),
@@ -1593,6 +1598,48 @@ describe("undoRest — what a camp action changed", () => {
 	});
 });
 
+describe("undoRest — one entry at a time", () => {
+	afterEach(() => {
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	it("keeps a made tag renamed since, and names it", async () => {
+		const made = { name: "Fine Potion", delete: vi.fn(async () => {}) };
+		foundry.utils.fromUuid.mockImplementation(async () => made);
+
+		const skipped = await undoRest([
+			{ kind: "create", uuid: "m", name: "Potion" },
+		]);
+
+		expect(made.delete).not.toHaveBeenCalled();
+		expect(skipped).toEqual(["Potion"]);
+	});
+
+	it("puts back the other entries when one throws, and names the one that failed", async () => {
+		const burned = {
+			system: { isScratched: true },
+			update: vi.fn(async () => {}),
+		};
+		const broken = {
+			system: { isScratched: true },
+			update: vi.fn(async () => {
+				throw new Error("parent deleted");
+			}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "burned" ? burned : broken,
+		);
+
+		const skipped = await undoRest([
+			{ kind: "scratch", uuid: "burned", name: "Bow" },
+			{ kind: "scratch", uuid: "broken", name: "Rope" },
+		]);
+
+		expect(burned.update).toHaveBeenCalledWith({ "system.isScratched": false });
+		expect(skipped).toEqual(["Rope"]);
+	});
+});
+
 describe("undoRest — Improve marks", () => {
 	afterEach(() => foundry.utils.fromUuid.mockReset());
 
@@ -1617,5 +1664,80 @@ describe("undoRest — Improve marks", () => {
 		expect(two.update).toHaveBeenCalledWith({ "system.improve.value": 0 });
 		expect(none.update).not.toHaveBeenCalled();
 		expect(skipped).toEqual([]);
+	});
+});
+
+// PR #243 review: the Rest snapshot put a hidden status's name and data in the
+// scene flag, which every player reads.
+describe("a hidden status's Rest undo stays off the scene flag", () => {
+	const hiddenEntry = {
+		kind: "status",
+		parentUuid: "Actor.h",
+		id: "s1",
+		name: "cursed",
+		source: { name: "cursed", system: { isHidden: true, tiers: [0, 1] } },
+		after: null,
+	};
+	const shownEntry = {
+		kind: "status",
+		parentUuid: "Actor.h",
+		id: "s2",
+		name: "tired",
+		source: { name: "tired", system: { isHidden: false, tiers: [1] } },
+		after: null,
+	};
+
+	beforeEach(() => {
+		const store = new Map();
+		vi.stubGlobal("localStorage", {
+			getItem: (k) => store.get(k) ?? null,
+			setItem: (k, v) => store.set(k, v),
+			removeItem: (k) => store.delete(k),
+		});
+		game.i18n.localize = vi.fn((k) => k);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		foundry.utils.fromUuid.mockReset();
+	});
+
+	it("leaves only an opaque placeholder for the hidden one", () => {
+		const { visible, hidden } = splitHiddenUndo([hiddenEntry, shownEntry]);
+
+		expect(visible).toEqual([
+			{ kind: "status", hidden: true, key: "Actor.h.s1" },
+			shownEntry,
+		]);
+		expect(JSON.stringify(visible)).not.toContain("cursed");
+		expect(hidden).toEqual([hiddenEntry]);
+	});
+
+	it("restores the hidden status on Cancel from the applying GM's store", async () => {
+		const { visible, hidden } = splitHiddenUndo([hiddenEntry]);
+		storeHiddenUndo("camp-1", hidden);
+		const parent = {
+			effects: { get: () => null, values: () => [] },
+			createEmbeddedDocuments: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async () => parent);
+
+		const skipped = await undoRest(visible, readHiddenUndo("camp-1"));
+
+		expect(parent.createEmbeddedDocuments).toHaveBeenCalledWith(
+			"ActiveEffect",
+			[hiddenEntry.source],
+			{ keepId: true },
+		);
+		expect(skipped).toEqual([]);
+		clearHiddenUndo("camp-1");
+		expect(readHiddenUndo("camp-1")).toEqual({});
+	});
+
+	it("names it generically when this browser holds no entry for it", async () => {
+		const { visible } = splitHiddenUndo([hiddenEntry]);
+
+		const skipped = await undoRest(visible, {});
+
+		expect(skipped).toEqual(["LITM.Ui.camping_hidden_status"]);
 	});
 });

@@ -19,8 +19,12 @@ import { tagsToScratch } from "../roll/roll-pipeline.js";
 import {
 	applyOperations,
 	buildOperations,
+	clearHiddenUndo,
 	parseCampsiteEntries,
+	readHiddenUndo,
 	snapshotRest,
+	splitHiddenUndo,
+	storeHiddenUndo,
 	undoRest,
 } from "./camping-apply.js";
 import {
@@ -37,7 +41,9 @@ import {
 	SETTERS,
 	sojournPowerBonus,
 	stepOrder,
+	unfinishedRestHeroIds,
 } from "./camping-state.js";
+import { acceptPlayerUndo } from "./camping-undo-guard.js";
 
 const FLAG_SCOPE = "litmv2";
 const FLAG_PATH = "camping";
@@ -138,9 +144,19 @@ function enqueueApply(work) {
  * camping session. Also dropped once Pack Up has started: the results are
  * being applied from a snapshot, so later edits could only be lost.
  */
-async function applyOpOnGM(key, payload, scene = campScene(), byGM = true) {
+async function applyOpOnGM(
+	key,
+	payload,
+	scene = campScene(),
+	byGM = true,
+	sender = null,
+) {
 	const setter = SETTERS[key];
 	if (!setter || !scene) return;
+	if (!byGM) {
+		payload = guardPlayerOp(key, payload, sender);
+		if (!payload) return;
+	}
 	return enqueueApply(async () => {
 		const state = readState(scene);
 		if (!state || state.packingUp) return;
@@ -160,19 +176,51 @@ async function applyOpOnGM(key, payload, scene = campScene(), byGM = true) {
 }
 
 /**
+ * Judge an op a non-GM sent by the documents it names (CLAUDE.md, Sockets).
+ * Moving the camp along is the Narrator's (every Step control is GM-only, and
+ * a step change applies Rest). A camp action's bookkeeping is accepted only
+ * for a Hero the sender owns, and its undo entries only as far as that Hero's
+ * camp action could have made them (`acceptPlayerUndo`).
+ * @returns {object|null} The payload to apply, or null to drop the op
+ */
+export function guardPlayerOp(key, payload, sender) {
+	if (key === "active-step") return null;
+	if (key !== "camp-undo" && key !== "camp-action-done") return payload;
+	const hero = game.actors?.get(payload?.heroId);
+	if (!sender || !hero?.testUserPermission?.(sender, "OWNER")) return null;
+	if (key === "camp-action-done") return payload;
+	const resolve = (uuid) =>
+		typeof uuid === "string"
+			? (foundry.utils.fromUuidSync(uuid) ?? null)
+			: null;
+	const entries = acceptPlayerUndo(payload.entries, {
+		heroId: hero.id,
+		resolve,
+	});
+	return entries.length ? { ...payload, entries } : null;
+}
+
+/**
  * The Narrator changed a camp action that was already made: put back what it
  * did (its entries in the undo log, `recordCampUndo`) so it can be made again
  * without its burned tags staying burned. Runs inside the apply queue; the
  * entries leave the log before anything changes, so a retry can't undo twice.
  *
- * shortcut: assumes no later Rest touched these tags. A tag this action burned
- * that a later period's Rest recovered stays live here, and Cancel then
- * re-scratches it from the Rest's entry; order the undo by time if it matters.
+ * A tag this action burned that a later period's Rest recovered is live now
+ * and was live before the camp; that Rest's entry would scratch it again at
+ * Cancel, so it leaves the log with the action's own.
  */
 async function undoCampAction(scene, state, heroId, period) {
 	const mine = (e) => e.heroId === heroId && e.period === period;
-	const entries = (state.restUndo ?? []).filter(mine);
-	state.restUndo = (state.restUndo ?? []).filter((e) => !mine(e));
+	const log = state.restUndo ?? [];
+	const entries = log.filter(mine);
+	const burnedAt = new Map();
+	log.forEach((e, i) => {
+		if (mine(e) && e.kind === "scratch") burnedAt.set(e.uuid, i);
+	});
+	const recoveredLater = (e, i) =>
+		e.kind === "unscratch" && burnedAt.has(e.uuid) && i > burnedAt.get(e.uuid);
+	state.restUndo = log.filter((e, i) => !mine(e) && !recoveredLater(e, i));
 	await scene.setFlag(FLAG_SCOPE, FLAG_PATH, state);
 	let kept;
 	try {
@@ -212,7 +260,9 @@ async function applyPassedPeriods(scene, state) {
 		{ heroes, fellowshipActor },
 		{ restPeriods: periods },
 	);
-	state.restUndo = [...(state.restUndo ?? []), ...snapshotRest(operations)];
+	const { visible, hidden } = splitHiddenUndo(snapshotRest(operations));
+	storeHiddenUndo(state.campId, hidden);
+	state.restUndo = [...(state.restUndo ?? []), ...visible];
 	state.appliedPeriods = [...(state.appliedPeriods ?? []), ...periods];
 	state.appliedRecap ??= {};
 	for (const p of periods) {
@@ -365,6 +415,22 @@ async function confirmSkippedRests(state, to) {
 	return foundry.applications.api.DialogV2.confirm({
 		window: { title: t("LITM.Ui.camping_skip_rest_title") },
 		content: `<p>${t("LITM.Ui.camping_skip_rest_body")}</p><p>${names.join(", ")}</p>`,
+	});
+}
+
+/**
+ * Ask before a step change applies a Rest nobody has filled in
+ * (`unfinishedRestHeroIds`): once applied it is locked until Cancel.
+ */
+async function confirmUnfinishedRests(state, to) {
+	const ids = new Set(unfinishedRestHeroIds(state, to));
+	const names = getCampingHeroes()
+		.filter((a) => ids.has(a.id))
+		.map((a) => foundry.utils.escapeHTML(a.name));
+	if (!names.length) return true;
+	return foundry.applications.api.DialogV2.confirm({
+		window: { title: t("LITM.Ui.camping_unfinished_rest_title") },
+		content: `<p>${t("LITM.Ui.camping_unfinished_rest_body")}</p><p>${names.join(", ")}</p>`,
 	});
 }
 
@@ -834,7 +900,12 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 			// is put back from the stored state.
 			await enqueueApply(async () => {
 				try {
-					const skipped = await undoRest(readState(scene)?.restUndo);
+					const live = readState(scene);
+					const skipped = await undoRest(
+						live?.restUndo,
+						readHiddenUndo(live?.campId),
+					);
+					clearHiddenUndo(live?.campId);
 					if (skipped.length) {
 						ui.notifications?.warn(
 							game.i18n.format("LITM.Ui.camping_cancel_kept", {
@@ -955,6 +1026,7 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 				// #instance. The unset goes through the queue so an in-flight
 				// edit cannot recreate the flag behind it.
 				await LitmCampingScene.close();
+				clearHiddenUndo(state.campId);
 				await enqueueApply(() => scene.unsetFlag(FLAG_SCOPE, FLAG_PATH));
 			} else {
 				await enqueueApply(async () => {
@@ -1067,6 +1139,7 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		const forward = order.indexOf(next) > order.indexOf(from);
 		if (forward && !(await confirmUnready(state))) return;
 		if (forward && !(await confirmSkippedRests(state, next))) return;
+		if (forward && !(await confirmUnfinishedRests(state, next))) return;
 		await enqueueOp("active-step", { value: next });
 		Hooks.callAll("litm.campingStepChanged", { from, to: next });
 	}
@@ -1084,6 +1157,7 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 		const to = adjacentStep(state, "next");
 		if (to === from) return;
 		if (!(await confirmUnready(state))) return;
+		if (!(await confirmUnfinishedRests(state, to))) return;
 		await enqueueOp("active-step", { value: to });
 		Hooks.callAll("litm.campingStepChanged", { from, to });
 	}
@@ -1228,8 +1302,9 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 
 		// A backpack tag made during the camp (a camp action's crafted potion,
 		// say) goes into the next adventure: Pack Up keeps it unless the player
-		// unticks it (p.181: the Hero keeps one thing, "unless they create new
-		// ones through camp action"). One client writes it, the queue's owner,
+		// unticks it ("To keep the benefits of expired story tags going forward,
+		// you must recreate them, either during your camping or sojourn, or
+		// later"). One client writes it, the queue's owner,
 		// as the Narrator, so a hero who pressed Ready still gets it.
 		Hooks.on("createActiveEffect", (effect) => {
 			if (!ownsApplyQueue() || effect.type !== "story_tag") return;
@@ -1280,8 +1355,8 @@ export class LitmCampingScene extends foundry.applications.api.HandlebarsApplica
 				const scene = sceneId
 					? (game.scenes?.get(sceneId) ?? null)
 					: campScene();
-				const byGM = !!game.users.get(senderId)?.isGM;
-				await applyOpOnGM(key, payload, scene, byGM);
+				const sender = game.users.get(senderId) ?? null;
+				await applyOpOnGM(key, payload, scene, !!sender?.isGM, sender);
 			},
 		);
 		Hooks.on("litm.camping.lifecycle", async ({ action, sceneId } = {}) => {
