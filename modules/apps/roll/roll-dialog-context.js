@@ -290,23 +290,27 @@ export function buildSceneStatusItems(getSelection) {
  * @returns {object[]}
  */
 export function buildSceneStoryTagItems(getSelection) {
-	return (StoryTagsStore.tags ?? [])
-		.filter((tag) => tag.values.every((v) => !v))
-		.map((tag) => {
-			const sel = getSelection(tag.uuid) ?? {};
-			return {
-				...tag,
-				type: "story_tag",
-				actorName: null,
-				actorImg: null,
-				state: sel.state || "",
-				contributorId: sel.contributorId || null,
-				narrator: sel.narrator,
-				states: tag.isSingleUse
-					? ",positive,negative"
-					: ",positive,negative,scratched",
-			};
-		});
+	return (
+		(StoryTagsStore.tags ?? [])
+			// A scratched scene tag is out of play: not listed, in either look.
+			// A pick scratched mid-roll still counts, as a footer chip.
+			.filter((tag) => tag.values.every((v) => !v) && !tag.isScratched)
+			.map((tag) => {
+				const sel = getSelection(tag.uuid) ?? {};
+				return {
+					...tag,
+					type: "story_tag",
+					actorName: null,
+					actorImg: null,
+					state: sel.state || "",
+					contributorId: sel.contributorId || null,
+					narrator: sel.narrator,
+					states: tag.isSingleUse
+						? ",positive,negative"
+						: ",positive,negative,scratched",
+				};
+			})
+	);
 }
 
 /**

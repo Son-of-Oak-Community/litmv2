@@ -10509,6 +10509,12 @@ body.theme-dark
 	& > .litm--roll-dialog-badge {
 		text-decoration: line-through;
 	}
+
+	/* It can't be picked, so no box to pick it with; the space stays so it
+	   lines up with the rows above and below. */
+	& > litm-super-checkbox {
+		visibility: hidden;
+	}
 }
 
 /* The plaque is its theme's main tag: the tag's row sits on it in the
