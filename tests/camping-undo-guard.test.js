@@ -157,6 +157,22 @@ describe("acceptPlayerUndo: a helping Hero in the same camp", () => {
 		expect(withCamp(lent, ["hero"])).toEqual([]);
 	});
 
+	it("drops an Improve mark no roll could log: one that fills the track", () => {
+		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };
+		expect(
+			withCamp(
+				[{ kind: "improve", themeUuid: "T.other", before: 1, marks: 2 }],
+				["hero", "other"],
+			),
+		).toEqual([]);
+		expect(
+			withCamp(
+				[{ kind: "improve", themeUuid: "T.other", before: 0, marks: 2 }],
+				["hero", "other"],
+			),
+		).toHaveLength(1);
+	});
+
 	it("still drops a recovery or a power tag on them", () => {
 		expect(
 			withCamp(

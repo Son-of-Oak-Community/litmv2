@@ -663,6 +663,51 @@ describe("scene binding", () => {
 			expect(sessionOf(sceneA).restUndo ?? []).toEqual([]);
 		});
 
+		// Filip, 2026-12-20, "undo them"; adjudicator round 4: a helper who has
+		// not clicked yet has no saved state but is on the camp's roster.
+		it("keeps a lent relationship tag from a roster Hero with no saved state yet", async () => {
+			game.users.get = vi.fn(() => ({ id: "p2", isGM: false }));
+			game.actors.get = vi.fn((id) => ({ id, testUserPermission: () => true }));
+			const helper = { documentName: "Actor", id: "helper", type: "hero" };
+			getCampingHeroes.mockReturnValue([{ id: "hero" }, helper]);
+			foundry.utils.fromUuidSync = vi.fn(() => ({
+				documentName: "ActiveEffect",
+				type: "relationship_tag",
+				uuid: "Actor.helper.ActiveEffect.bond",
+				parent: helper,
+			}));
+			sceneA.flags.litmv2.camping.heroStates = { hero: { activities: [] } };
+			const sent = {
+				heroId: "hero",
+				entries: [
+					{
+						kind: "scratch",
+						uuid: "Actor.helper.ActiveEffect.bond",
+						name: "Bond",
+					},
+				],
+			};
+
+			await hook("litm.camping.saveOp")({
+				key: "camp-undo",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: sent,
+			});
+			getCampingHeroes.mockReturnValue([{ id: "hero" }]);
+			await hook("litm.camping.saveOp")({
+				key: "camp-undo",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: {
+					...sent,
+					entries: [{ ...sent.entries[0], name: "Off roster" }],
+				},
+			});
+
+			expect(sessionOf(sceneA).restUndo.map((e) => e.name)).toEqual(["Bond"]);
+		});
+
 		it("keeps a player's real undo entry for a Hero in this camp, and drops one for a Hero outside it", async () => {
 			game.users.get = vi.fn(() => ({ id: "p2", isGM: false }));
 			game.actors.get = vi.fn((id) => ({ id, testUserPermission: () => true }));

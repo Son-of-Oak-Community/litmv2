@@ -154,7 +154,9 @@ async function applyOpOnGM(
 	const setter = SETTERS[key];
 	if (!setter || !scene) return;
 	if (!byGM) {
-		const campHeroIds = Object.keys(readState(scene)?.heroStates ?? {});
+		// The camp's roster, as the camp window shows it: a Hero who has not
+		// clicked yet has no saved state, but may already have helped.
+		const campHeroIds = getCampingHeroes().map((hero) => hero.id);
 		payload = guardPlayerOp(key, payload, sender, campHeroIds);
 		if (!payload) return;
 	}

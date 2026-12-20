@@ -102,6 +102,10 @@ export function acceptPlayerUndo(
 				const { before, marks = 1 } = entry;
 				if (!Number.isInteger(before) || before < 0) break;
 				if (!Number.isInteger(marks) || marks < 1) break;
+				// A roll logs a mark only while the track stays short of full
+				// (`campRollUndo`); a filled track is logged as kept.
+				const threshold = CONFIG.litmv2?.improveThreshold;
+				if (Number.isInteger(threshold) && before + marks >= threshold) break;
 				kept.push({
 					...base,
 					kind: "improve",
