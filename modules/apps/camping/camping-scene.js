@@ -162,6 +162,13 @@ async function applyOpOnGM(
 		if (!state || state.packingUp) return;
 		// Ready locks the player, not the Narrator.
 		if (!byGM && isLockedByReady(state, key, payload)) return;
+		// A player's camp bookkeeping counts only for a Hero in this camp.
+		if (
+			!byGM &&
+			(key === "camp-undo" || key === "camp-action-done") &&
+			!state.heroStates?.[payload?.heroId]
+		)
+			return;
 		if (isLockedByPeriod(state, key, payload, byGM)) return;
 		const { heroId, period } = payload ?? {};
 		const done = () =>

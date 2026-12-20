@@ -77,13 +77,26 @@ describe("acceptPlayerUndo: what a player's camp action could have recorded", ()
 		).toEqual([]);
 	});
 
-	it("keeps a scratch or recovery of any scratchable tag, as Spend Power reaches", () => {
+	it("keeps a burn or recovery of the Hero's own tags, and a scratched story tag anywhere", () => {
 		expect(
 			accept([
-				{ kind: "scratch", uuid: "E.otherPower", name: "Sharp" },
-				{ kind: "unscratch", uuid: "E.made", name: "Raft" },
-			]).map((e) => e.kind),
-		).toEqual(["scratch", "unscratch"]);
+				{ kind: "scratch", uuid: "E.made", name: "Raft" },
+				{ kind: "unscratch", uuid: "E.onHero", name: "Fire" },
+				{ kind: "scratch", uuid: "E.otherTag", name: "Ladder" },
+			]).map((e) => e.name),
+		).toEqual(["Raft", "Fire", "Ladder"]);
+	});
+
+	// Adjudicator, round 1: Spend Power scratches only story tags on other
+	// actors, and recovers only on the Hero or the Fellowship.
+	it("drops a scratch of another actor's power tag and any recovery off the Hero", () => {
+		expect(
+			accept([
+				{ kind: "scratch", uuid: "E.otherPower" },
+				{ kind: "unscratch", uuid: "E.otherPower" },
+				{ kind: "unscratch", uuid: "E.otherTag" },
+			]),
+		).toEqual([]);
 	});
 
 	it("drops a scratch naming a status", () => {

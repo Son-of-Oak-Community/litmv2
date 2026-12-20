@@ -724,7 +724,7 @@ function _publicEffectName(effect, name) {
  * @param {object[]} results  What `applySpendIntent` returned
  * @returns {object[]}
  */
-export function spendUndo(intent, results) {
+export function spendUndo(intent, results, actor = null) {
 	const entries = [];
 	for (const result of results ?? []) {
 		for (const { uuid, name } of result.created ?? [])
@@ -740,9 +740,19 @@ export function spendUndo(intent, results) {
 		}
 		if (!result.power) continue;
 		const opt = intent.options.find((o) => o.optionId === result.optionId);
+		// The log sits in the scene flag every player reads: a hidden status
+		// is named as the card names it.
+		const reducedName = (r) => {
+			const owner =
+				r.actorId || r.actorUuid
+					? _resolveActor(r.actorUuid, r.actorId)
+					: actor;
+			const effect = owner ? resolveEffect(r.effectId, owner) : null;
+			return _publicEffectName(effect, r.name);
+		};
 		const names =
 			result.kind === "statusPicker"
-				? opt?.reductions?.map((r) => r.name)
+				? opt?.reductions?.map(reducedName)
 				: result.optionId === "inflict_status" && opt?.targetActorId
 					? opt?.entries?.map((e) => e.name)
 					: [];
@@ -768,9 +778,7 @@ async function _applyToBackpack(actor, opt, charge) {
 		created.push({ uuid: effect.uuid, name: effect.name });
 	}
 	if (!made.length) return { power: 0, body: "" };
-	// Already in the backpack: named on the card, not offered as a chip to
-	// drag, which would make a second copy.
-	const applied = _applyDefault({ ...opt, entries: made, draggable: false });
+	const applied = _applyDefault({ ...opt, entries: made });
 	charge(applied.power);
 	return { ...applied, created };
 }

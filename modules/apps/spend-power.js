@@ -797,7 +797,7 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 				const { recordCampUndo } = await import("./camping/camping-scene.js");
 				recordCampUndo(
 					this.actorId,
-					spendUndo(intent, results),
+					spendUndo(intent, results, actor),
 					this.campPeriod,
 				);
 			}

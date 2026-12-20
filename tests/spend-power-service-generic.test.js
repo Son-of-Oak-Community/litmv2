@@ -135,10 +135,9 @@ describe("applySpendIntent: free-text options", () => {
 				system: expect.objectContaining({ isSingleUse: false }),
 			}),
 		]);
-		// Named, not offered as chips to drag: a dragged chip made a second copy.
 		expect(results[0]).toMatchObject({
 			power: 3,
-			body: "<em>healing potion</em> <em>rope</em>",
+			body: "[healing potion!] [rope]",
 		});
 		expect(totalSpent).toBe(3);
 	});
@@ -548,6 +547,38 @@ describe("spendUndo: what a camp action's Power changed, for Cancel", () => {
 			{ kind: "kept", name: "scene tag" },
 			{ kind: "kept", name: "tired" },
 			{ kind: "kept", name: "scared" },
+		]);
+	});
+});
+
+// Adjudicator, round 1: the undo log sits in the scene flag every player
+// reads, so a hidden status the Narrator reduced is named as the card names it.
+describe("spendUndo: a hidden status reduced with a camp action's Power", () => {
+	it("is named as concealed, a visible one by its name", () => {
+		const hidden = { id: "h", system: { isHidden: true } };
+		const shown = { id: "v", system: { isHidden: false } };
+		const actor = { allApplicableEffects: () => [hidden, shown] };
+		const intent = {
+			options: [
+				{
+					optionId: "reduce_status",
+					reductions: [
+						{ effectId: "h", name: "cursed" },
+						{ effectId: "v", name: "tired" },
+					],
+				},
+			],
+		};
+
+		const entries = spendUndo(
+			intent,
+			[{ kind: "statusPicker", optionId: "reduce_status", power: 2 }],
+			actor,
+		);
+
+		expect(entries).toEqual([
+			{ kind: "kept", name: "LITM.Ui.roll_concealed_tag" },
+			{ kind: "kept", name: "tired" },
 		]);
 	});
 });

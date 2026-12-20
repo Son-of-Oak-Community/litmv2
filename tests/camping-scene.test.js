@@ -663,6 +663,44 @@ describe("scene binding", () => {
 			expect(sessionOf(sceneA).restUndo ?? []).toEqual([]);
 		});
 
+		it("keeps a player's real undo entry for a Hero in this camp, and drops one for a Hero outside it", async () => {
+			game.users.get = vi.fn(() => ({ id: "p2", isGM: false }));
+			game.actors.get = vi.fn((id) => ({ id, testUserPermission: () => true }));
+			const hero = { documentName: "Actor", id: "hero" };
+			foundry.utils.fromUuidSync = vi.fn(() => ({
+				documentName: "ActiveEffect",
+				type: "story_tag",
+				uuid: "Actor.hero.Item.bp.ActiveEffect.raft",
+				parent: { documentName: "Item", type: "backpack", parent: hero },
+			}));
+			sceneA.flags.litmv2.camping.heroStates = { hero: { activities: [] } };
+			const entry = {
+				kind: "create",
+				uuid: "Actor.hero.Item.bp.ActiveEffect.raft",
+				name: "Raft",
+			};
+
+			await hook("litm.camping.saveOp")({
+				key: "camp-undo",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: { heroId: "hero", entries: [entry] },
+			});
+			await hook("litm.camping.saveOp")({
+				key: "camp-undo",
+				sceneId: "scene-a",
+				senderId: "p2",
+				payload: {
+					heroId: "elsewhere",
+					entries: [{ kind: "kept", name: "x" }],
+				},
+			});
+
+			expect(sessionOf(sceneA).restUndo).toEqual([
+				{ heroId: "hero", name: "Raft", kind: "create", uuid: entry.uuid },
+			]);
+		});
+
 		it("drops a player's step change", async () => {
 			game.users.get = vi.fn(() => ({ id: "p2", isGM: false }));
 			sceneA.flags.litmv2.camping.activeStep = "setup";

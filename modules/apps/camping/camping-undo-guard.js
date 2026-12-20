@@ -6,10 +6,12 @@
  * every packet by its server-attested sender").
  *
  * A player's camp action can only have recorded what `campRollUndo` and
- * `spendUndo` produce: a tag it scratched or recovered, a story tag it made in
- * its own Hero's backpack or on the Hero, an Improve mark on its own or the
- * Fellowship's theme, and names it could not take back. Anything else is
- * dropped, and what is kept is rebuilt from known fields only.
+ * `spendUndo` produce: its roll burning or using up its own Hero's or the
+ * Fellowship's tags; Spend Power scratching a story tag anywhere it reaches
+ * (`scratch-sources.js`) or recovering one on its Hero or the Fellowship; a
+ * story tag it made in its own backpack or on the Hero; an Improve mark on
+ * its own or the Fellowship's theme; and names it could not take back.
+ * Anything else is dropped, and what is kept is rebuilt from known fields.
  */
 
 const SCRATCHABLE_TAG_TYPES = new Set([
@@ -52,6 +54,12 @@ export function acceptPlayerUndo(entries, { heroId, resolve }) {
 				const effect = resolve(entry.uuid);
 				if (effect?.documentName !== "ActiveEffect") break;
 				if (!SCRATCHABLE_TAG_TYPES.has(effect.type)) break;
+				const actor = owningActor(effect);
+				const ours = actor?.id === heroId || actor?.type === "fellowship";
+				// Only a scratched story tag may sit on another actor.
+				const reachable =
+					ours || (entry.kind === "scratch" && effect.type === "story_tag");
+				if (!reachable) break;
 				kept.push({ ...base, kind: entry.kind, uuid: effect.uuid });
 				break;
 			}
