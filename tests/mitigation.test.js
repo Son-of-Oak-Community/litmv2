@@ -4,6 +4,8 @@ import {
 	formatMitigationEffects,
 	mitigationBannerText,
 	mitigationPreselect,
+	reactionContextFromRoll,
+	rollOffersReaction,
 } from "../modules/apps/mitigation.js";
 
 const ctx = {
@@ -56,6 +58,15 @@ describe("mitigationBannerText", () => {
 	it("returns '' for a missing context", () => {
 		expect(mitigationBannerText(null)).toBe("");
 	});
+
+	it("names nothing for narrated Consequences", () => {
+		expect(mitigationBannerText({ effects: [], sourceLabel: "" })).toBe("");
+	});
+
+	it("still names the source of a Consequence with no tags", () => {
+		const text = mitigationBannerText({ effects: [], sourceLabel: "Spirit" });
+		expect(text).toContain("Spirit");
+	});
 });
 
 describe("mitigationPreselect", () => {
@@ -89,5 +100,51 @@ describe("actionTagUuids", () => {
 	it("is empty without a roll", () => {
 		expect(actionTagUuids(null)).toEqual([]);
 		expect(actionTagUuids({})).toEqual([]);
+	});
+});
+
+describe("reactionContextFromRoll", () => {
+	it("reacts to the roll's actor with the action's tags marked", () => {
+		expect(
+			reactionContextFromRoll({ actorId: "h1", powerTags: [{ uuid: "A" }] }),
+		).toEqual({
+			effects: [],
+			sourceLabel: "",
+			targetActorId: "h1",
+			usedTagIds: ["A"],
+		});
+	});
+
+	it("is null without a roll", () => {
+		expect(reactionContextFromRoll(undefined)).toBeNull();
+	});
+});
+
+describe("rollOffersReaction", () => {
+	const litm = (type, participantIds) => ({ type, participantIds });
+
+	it("offers a Reaction on a Quick or Detailed roll with Consequences", () => {
+		expect(rollOffersReaction(litm("quick"), "consequences")).toBe(true);
+		expect(rollOffersReaction(litm("tracked"), "snc")).toBe(true);
+	});
+
+	it("not on a 10+, another move, or Acting Together", () => {
+		expect(rollOffersReaction(litm("quick"), "success")).toBe(false);
+		expect(rollOffersReaction(litm("sacrifice"), "snc")).toBe(false);
+		expect(rollOffersReaction(litm("mitigate"), "snc")).toBe(false);
+		expect(rollOffersReaction(litm("quick", ["h1"]), "snc")).toBe(false);
+		expect(rollOffersReaction(undefined, "snc")).toBe(false);
+	});
+
+	it("not on a Fellowship roll that listed no Heroes", () => {
+		const actors = game.actors;
+		game.actors = new Map([["f", { type: "fellowship" }]]);
+		try {
+			expect(rollOffersReaction({ type: "quick", actorId: "f" }, "snc")).toBe(
+				false,
+			);
+		} finally {
+			game.actors = actors;
+		}
 	});
 });

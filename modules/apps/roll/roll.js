@@ -8,6 +8,7 @@ import {
 } from "../../system/config.js";
 import { LitmSettings } from "../../system/settings.js";
 import { localize as t } from "../../utils.js";
+import { rollOffersReaction } from "../mitigation.js";
 import { StoryTagsStore } from "../story-tags/story-tags-store.js";
 import { isTagConcealed, maskConcealedTags } from "./concealment.js";
 import { sacrificeThemeView } from "./sacrifice-price.js";
@@ -165,6 +166,13 @@ export class LitmRoll extends foundry.dice.Roll {
 				(this.litm.weaknessTags ?? []).some((tag) =>
 					IMPROVE_MARKING_TAG_TYPES.has(tag.type),
 				),
+			// React (p.162) to the Consequences of a failed or mixed action, for a
+			// Narrator who narrates them rather than applying them. Not on Acting
+			// Together: its Consequences reach each Hero through Apply
+			// Consequences, whose card offers React with the action's tags marked.
+			// A blind roll's button would give its hidden result away.
+			canReact: !isPrivate && rollOffersReaction(this.litm, this.outcome.label),
+			reactActorId: this.litm.actorId,
 			// The render hook drops the button unless the card is the open debt.
 			canCompleteSacrifice: this.litm.type === "sacrifice",
 		};

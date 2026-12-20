@@ -1,6 +1,7 @@
 import { gainImprovement } from "../../actor/hero/hero-data.js";
 import { ApplyActionMenuApp } from "../../apps/apply-action-menu.js";
 import { collectSourceConsequences } from "../../apps/consequence-sources.js";
+import { reactionContextFromRoll } from "../../apps/mitigation.js";
 import { renderModerationTooltip } from "../../apps/roll/moderation-render.js";
 import { LitmRollDialog } from "../../apps/roll/roll-dialog.js";
 import {
@@ -279,7 +280,11 @@ async function _handleReact(target, message) {
 	// Carry the consequence being reacted to (set after setType so it isn't
 	// cleared by the type switch). setMitigation stores it; the render below
 	// surfaces the banner.
-	const context = message?.getFlag?.("litmv2", "consequence") ?? null;
+	// From the roll card itself there is no consequence flag: react to the
+	// roll, which still marks the action's tags (p.162).
+	const context =
+		message?.getFlag?.("litmv2", "consequence") ??
+		reactionContextFromRoll(message?.rolls?.[0]?.litm);
 	if (context) dialog.setMitigation(context);
 	if (typeof sheet.renderRollDialog === "function") sheet.renderRollDialog();
 	else if (!dialog.rendered) dialog.render(true);
@@ -577,7 +582,7 @@ function onRenderChatMessage(app, html, _data) {
 				? game.user.isGM || !!_resolveReactingHero()
 				: actor.isOwner || game.user.isGM);
 		if (!canReact) {
-			reactBtn.closest(".litm-spend-chat__react")?.remove();
+			(reactBtn.closest(".litm-spend-chat__react") ?? reactBtn).remove();
 		}
 	}
 

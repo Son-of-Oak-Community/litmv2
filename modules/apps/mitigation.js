@@ -19,8 +19,14 @@ export function formatMitigationEffects(effects = []) {
 /** Localized banner line for the mitigate dialog. "" when no context. */
 export function mitigationBannerText(mitigation) {
 	if (!mitigation) return "";
-	const effects = formatMitigationEffects(mitigation.effects ?? []);
-	const base = game.i18n.format("LITM.Actions.reacting_to", { effects });
+	const hasEffects = !!mitigation.effects?.length;
+	// A Reaction to narrated Consequences names nothing.
+	if (!hasEffects && !mitigation.sourceLabel) return "";
+	const base = hasEffects
+		? game.i18n.format("LITM.Actions.reacting_to", {
+				effects: formatMitigationEffects(mitigation.effects),
+			})
+		: game.i18n.localize("LITM.Actions.reacting_to_consequences");
 	if (!mitigation.sourceLabel) return base;
 	return `${base} ${game.i18n.format("LITM.Actions.reacting_from", {
 		source: mitigation.sourceLabel,
@@ -71,4 +77,41 @@ export function actionTagUuids(litm) {
 				.filter(Boolean),
 		),
 	];
+}
+
+/**
+ * The Reaction to a roll card itself, for Consequences the Narrator only
+ * narrated: nothing recorded to lessen, but the action's tags still can't
+ * be invoked again.
+ * @param {object|null|undefined} litm  The action roll's `roll.litm`
+ */
+export function reactionContextFromRoll(litm) {
+	if (!litm) return null;
+	return {
+		effects: [],
+		sourceLabel: "",
+		targetActorId: litm.actorId ?? null,
+		usedTagIds: actionTagUuids(litm),
+	};
+}
+
+/** Roll types whose Consequences a Reaction answers, and the results that carry them. */
+const REACTABLE_TYPES = new Set(["quick", "tracked"]);
+const CONSEQUENCE_OUTCOMES = new Set(["consequences", "snc"]);
+
+/**
+ * Whether a roll's card offers a Reaction: a single-Hero Quick or Detailed
+ * roll whose result carries Consequences.
+ * @param {object|undefined} litm  The roll's `roll.litm`
+ * @param {string|undefined} outcomeLabel
+ */
+export function rollOffersReaction(litm, outcomeLabel) {
+	return (
+		!!litm &&
+		REACTABLE_TYPES.has(litm.type) &&
+		!litm.participantIds?.length &&
+		game.actors?.get(litm.actorId)?.type !== "fellowship" &&
+		// 7-9, 6-, or a pushed 10+.
+		CONSEQUENCE_OUTCOMES.has(outcomeLabel)
+	);
 }

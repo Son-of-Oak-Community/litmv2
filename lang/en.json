@@ -112,6 +112,7 @@
 			"react_no_hero": "Assign a Hero to your user before reacting.",
 			"reacting_from": "(from {source})",
 			"reacting_to": "Reacting to {effects}",
+			"reacting_to_consequences": "Reacting to Consequences",
 			"ref_not_found": "Couldn't find the linked reference.",
 			"remove_example": "Remove example",
 			"remove_extra_feat": "Remove Extra Feat",
