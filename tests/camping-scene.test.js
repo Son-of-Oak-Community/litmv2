@@ -1589,6 +1589,12 @@ describe("Next past a Rest with nothing chosen", () => {
 		]);
 		foundry.utils.escapeHTML ??= (s) => s;
 		game.users.filter = () => [];
+		// Moving on applies the Rest; its plan is the apply layer's, mocked.
+		buildOperations.mockReturnValue({
+			operations: { statusReductions: [], statusDeletes: [], unscratches: [] },
+			stageMap: { period1: { heroes: [] } },
+		});
+		applyOperations.mockResolvedValue(undefined);
 	});
 
 	it("asks first, naming the Hero, and stays put on No", async () => {
