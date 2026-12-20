@@ -277,6 +277,32 @@ describe("Evolve and Expand keep scratched tags as they are", () => {
 	});
 });
 
+describe("Replace from the form starts a new theme", () => {
+	it("takes the dropped book's description and starts unscratched", async () => {
+		const theme = fakeTheme();
+		theme.effects[0].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "New Book");
+
+		await confirm(wizard, {
+			mode: "replace",
+			name: "Pathfinder",
+			themebook: "New Book",
+			level: "origin",
+			quest: "Find the way",
+			weakness: "Reckless",
+		});
+
+		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
+			"<p>Of roads.</p>",
+		);
+		const unscratches = theme.updateEmbeddedDocuments.mock.calls
+			.flatMap(([, updates]) => updates ?? [])
+			.filter((u) => u["system.isScratched"] === false);
+		expect(unscratches.map((u) => u._id)).toContain("Wanderer-title");
+	});
+});
+
 describe("Evolve keeps the description the player wrote", () => {
 	it("keeps it when another themebook is dropped on the wizard", async () => {
 		const theme = fakeTheme();

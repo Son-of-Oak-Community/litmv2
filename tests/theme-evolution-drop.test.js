@@ -375,6 +375,30 @@ describe("ThemeEvolutionWizard drop handler", () => {
 		expect(wizard._submitting).toBe(false);
 	});
 
+	// Filip, 2026-12-20: the kit drop stays open on a Milestone-only theme, as
+	// the way to replace under Inexorable Failure (p.190).
+	it("replaces the theme with a dropped kit when only Milestone is full", async () => {
+		const actor = fakeActor({ system: { promise: 0 } });
+		const theme = fakeTheme({ name: "Target", power: 2, weakness: 1 });
+		theme.system.quest.tracks = {
+			milestone: { value: 3 },
+			abandon: { value: 0 },
+		};
+		const source = fakeTheme({ name: "Source", power: 4, weakness: 2 });
+		foundry.applications.api.DialogV2.confirm = vi.fn(async () => true);
+		const { drop } = wizardFor({
+			actor,
+			theme,
+			dragged: { type: "Item", uuid: source.uuid },
+		});
+		foundry.utils.fromUuid.mockResolvedValueOnce(source);
+
+		await drop({});
+
+		expect(ui.notifications.warn).not.toHaveBeenCalled();
+		expect(theme.createEmbeddedDocuments).toHaveBeenCalled();
+	});
+
 	it("replaces the theme with a different dropped theme, fires the hook and closes", async () => {
 		const actor = fakeActor({ system: { promise: 0 } });
 		const theme = fakeTheme({ name: "Target", power: 2, weakness: 1 });
@@ -444,7 +468,7 @@ describe("ThemeEvolutionWizard forced Replace", () => {
 		});
 	});
 
-	// p.190: Replace is the Abandon path; a full Milestone alone offers
+	// p.192: Replace is the Abandon path; a full Milestone alone offers
 	// Evolve and Expand, never Replace.
 	it.each([
 		["Milestone full", { milestone: 3, abandon: 0 }, ["evolve", "expand"]],
