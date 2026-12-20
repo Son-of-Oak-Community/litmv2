@@ -66,30 +66,42 @@ export async function createLegacyRelationshipEffects(actor) {
  * @returns {Promise<object|null>} The fired trackInfo, or null
  */
 export async function gainImprovement(actor, tag) {
+	const effect =
+		tag.type !== EFFECT_TYPES.relationship_tag && tag.uuid
+			? await foundry.utils.fromUuid(tag.uuid)
+			: null;
+	const found = themeForImprove(actor, tag, effect);
+	if (!found) return null;
+	return markThemeImprove(found.theme, found.owner, actor, tag);
+}
+
+/**
+ * The theme an invoked tag marks Improve on, and that theme's owner; null
+ * when there is none. Camp actions read it too, to log the mark for Cancel.
+ * @param {Actor} actor  The rolling actor
+ * @param {object} tag   The invoked tag (`type`, `uuid`)
+ * @param {ActiveEffect} [effect]  The tag's effect, if already resolved
+ * @returns {{ theme: Item, owner: Actor }|null}
+ */
+export function themeForImprove(actor, tag, effect) {
 	// Relationship tags always improve the fellowship theme
 	if (tag.type === EFFECT_TYPES.relationship_tag) {
 		// On an Acting Together roll the rolling actor *is* the Fellowship, and
 		// `fellowshipActor` is a HeroData getter it does not have — so without
 		// this the Improve was silently dropped.
 		const fellowship =
-			actor.type === ACTOR_TYPES.fellowship
+			actor?.type === ACTOR_TYPES.fellowship
 				? actor
-				: actor.system.fellowshipActor;
-		if (!fellowship) return null;
-		const theme = findFellowshipTheme(fellowship);
-		if (!theme) return null;
-		return markThemeImprove(theme, fellowship, actor, tag);
+				: actor?.system?.fellowshipActor;
+		const theme = fellowship ? findFellowshipTheme(fellowship) : null;
+		return theme ? { theme, owner: fellowship } : null;
 	}
-
 	// Trace effect → parent theme → owner actor via UUID
 	if (!tag.uuid) return null;
-	const effect = await foundry.utils.fromUuid(tag.uuid);
-	if (!effect) return null;
-	const parentTheme = effect.parent;
-	if (!parentTheme || parentTheme.type !== ITEM_TYPES.theme) return null;
-	const owner = parentTheme.parent;
-	if (!owner) return null;
-	return markThemeImprove(parentTheme, owner, actor, tag);
+	effect ??= foundry.utils.fromUuidSync(tag.uuid, { strict: false });
+	const theme = effect?.parent;
+	if (theme?.type !== ITEM_TYPES.theme || !theme.parent) return null;
+	return { theme, owner: theme.parent };
 }
 
 /**

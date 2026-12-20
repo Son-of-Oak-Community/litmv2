@@ -16,14 +16,21 @@ import {
 	getCampingHeroes,
 } from "../modules/apps/camping/camping-context.js";
 import {
+	campRollUndo,
 	enqueueOp,
 	enrichThreats,
 	LitmCampingScene,
 	liveIds,
+	recordCampUndo,
+	unreadyNotice,
 } from "../modules/apps/camping/camping-scene.js";
-import { defaultCampingState } from "../modules/apps/camping/camping-state.js";
+import {
+	defaultCampingState,
+	setActivity,
+} from "../modules/apps/camping/camping-state.js";
 import { error, warn } from "../modules/logger.js";
 import { ContentSources } from "../modules/system/content-sources.js";
+import { LitmSettings } from "../modules/system/settings.js";
 import { Sockets } from "../modules/system/sockets.js";
 import { withFlags } from "./__helpers__/flags.js";
 import { setGM, setPlayer } from "./__helpers__/users.js";
@@ -109,6 +116,7 @@ beforeEach(() => {
 	ContentSources.createStoryTags.mockResolvedValue([]);
 	setGM();
 	game.users.activeGM = game.user;
+	getCampingHeroes.mockReturnValue([]);
 	globalThis.canvas = { scene: null };
 });
 
@@ -1099,6 +1107,53 @@ describe("the campId stamp", () => {
 		});
 	});
 
+	describe("a tag made in a camping hero's backpack during the camp", () => {
+		const hero = { id: "hero-1" };
+		const made = (over = {}) => ({
+			id: "potion",
+			type: "story_tag",
+			parent: { type: "backpack", parent: hero },
+			...over,
+		});
+		const kept = (scene) =>
+			sessionOf(scene).heroStates?.["hero-1"]?.backpackKept ?? [];
+
+		beforeEach(() => getCampingHeroes.mockReturnValue([hero]));
+
+		it("is kept at Pack Up unless the player unticks it", async () => {
+			const scene = fakeScene({ camping: activeSession() });
+			canvas.scene = scene;
+
+			hook("createActiveEffect")(made());
+			await vi.waitFor(() => expect(kept(scene)).toEqual(["potion"]));
+		});
+
+		it("is left alone outside a running camp, or off a backpack", async () => {
+			const setup = fakeScene({ camping: activeSession({ phase: "setup" }) });
+			canvas.scene = setup;
+			hook("createActiveEffect")(made());
+			const active = fakeScene({ camping: activeSession() });
+			canvas.scene = active;
+			hook("createActiveEffect")(made({ parent: hero }));
+			hook("createActiveEffect")(made({ type: "status_tag" }));
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(kept(setup)).toEqual([]);
+			expect(kept(active)).toEqual([]);
+		});
+
+		it("is written by the Narrator's client only", async () => {
+			const scene = fakeScene({ camping: activeSession() });
+			canvas.scene = scene;
+			setPlayer();
+
+			hook("createActiveEffect")(made());
+			await new Promise((r) => setTimeout(r, 0));
+
+			expect(kept(scene)).toEqual([]);
+		});
+	});
+
 	describe("Pack Up", () => {
 		beforeEach(() => {
 			vi.spyOn(foundry.applications.api.DialogV2, "confirm").mockResolvedValue(
@@ -1209,6 +1264,12 @@ describe("the campId stamp", () => {
 
 	// Core Book p.181: a sojourn's length adds Power to its camp actions.
 	describe("launching a camp action roll", () => {
+		let pending;
+		beforeEach(() => {
+			pending = [];
+			game.messages.some = (fn) => pending.some(fn);
+		});
+
 		function heroWithDialog() {
 			const dialog = {
 				setCampAction: vi.fn(),
@@ -1221,7 +1282,9 @@ describe("the campId stamp", () => {
 		}
 
 		const launch = () =>
-			actions["launch-camp-roll"](null, { dataset: { heroId: "hero-1" } });
+			actions["launch-camp-roll"](null, {
+				dataset: { heroId: "hero-1", period: "1" },
+			});
 
 		it.each([
 			["camp", "days", 0],
@@ -1238,8 +1301,64 @@ describe("the campId stamp", () => {
 
 			expect(dialog.setCampAction).toHaveBeenCalledWith({
 				sojournBonus: bonus,
+				period: 1,
 			});
 			expect(sheet.renderRollDialog).toHaveBeenCalledTimes(1);
+		});
+
+		it("waits while this camp action is with the Narrator", () => {
+			canvas.scene = fakeScene({ camping: activeSession() });
+			const { dialog } = heroWithDialog();
+			// Another period's request: the Hero has one roll window for both.
+			const data = { type: "campAction", actorId: "hero-1", campPeriod: 0 };
+			pending.push({
+				getFlag: (_scope, key) => (key === "data" ? data : null),
+			});
+
+			launch();
+
+			expect(dialog.setCampAction).not.toHaveBeenCalled();
+			expect(ui.notifications.info).toHaveBeenCalledWith(
+				"LITM.Ui.camping_launch_roll_pending",
+			);
+		});
+
+		it("marks the slot done on the camp's scene, whichever scene is viewed", async () => {
+			const state = activeSession();
+			setActivity(state, "hero-1", 1, "campAction");
+			const camp = fakeScene({ id: "camp", camping: state });
+			canvas.scene = fakeScene({ id: "elsewhere" });
+			game.scenes = {
+				get: (id) => (id === "camp" ? camp : undefined),
+				find: (fn) => [camp].find(fn),
+			};
+
+			hook("litm.roll")({
+				litm: { type: "campAction", actorId: "hero-1", campPeriod: 1 },
+			});
+
+			await vi.waitFor(() =>
+				expect(
+					sessionOf(camp).heroStates["hero-1"].activities[1].campActionDone,
+				).toBe(true),
+			);
+		});
+
+		it("marks the slot done once the roll lands", async () => {
+			const state = activeSession();
+			setActivity(state, "hero-1", 1, "campAction");
+			const scene = fakeScene({ camping: state });
+			canvas.scene = scene;
+
+			hook("litm.roll")({
+				litm: { type: "campAction", actorId: "hero-1", campPeriod: 1 },
+			});
+
+			await vi.waitFor(() =>
+				expect(
+					sessionOf(scene).heroStates["hero-1"].activities[1].campActionDone,
+				).toBe(true),
+			);
 		});
 
 		it("does nothing for a hero that is gone", () => {
@@ -1250,5 +1369,310 @@ describe("the campId stamp", () => {
 
 			expect(dialog.setCampAction).not.toHaveBeenCalled();
 		});
+	});
+});
+
+// A period's Rest is applied as the camp moves past it, and only once:
+// applying is not idempotent, so a second move must not apply it again.
+describe("moving past a period", () => {
+	const ops = () => ({
+		statusReductions: [],
+		statusDeletes: [],
+		unscratches: [],
+	});
+	const stageMap = {
+		period1: { heroes: [{ id: "hero-1", lines: [] }] },
+		period2: { heroes: [] },
+		period3: { heroes: [] },
+	};
+
+	it("applies its Rest once, after recording it", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		buildOperations.mockReturnValue({ operations: ops(), stageMap });
+		applyOperations.mockImplementation(async () => {
+			// Recorded before anything changes.
+			expect(sessionOf(scene).appliedPeriods).toEqual([0]);
+		});
+
+		await enqueueOp("active-step", { value: "period2" });
+		await enqueueOp("active-step", { value: "period1" });
+		await enqueueOp("active-step", { value: "period2" });
+
+		expect(buildOperations).toHaveBeenCalledTimes(1);
+		expect(buildOperations.mock.calls[0][2]).toEqual({ restPeriods: [0] });
+		expect(applyOperations).toHaveBeenCalledTimes(1);
+		expect(sessionOf(scene).appliedRecap.period1).toEqual(
+			stageMap.period1.heroes,
+		);
+		expect(sessionOf(scene).restUndo).toEqual([]);
+	});
+});
+
+// A timeline jump that passes a period applies its Rest for good, so the
+// Narrator is asked first; Next only ever leaves the current period.
+describe("jumping ahead past a Rest", () => {
+	afterEach(() => {
+		delete game.users.filter;
+	});
+
+	it("asks first, naming the resting Heroes, and stays put on No", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 1, "rest");
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		getCampingHeroes.mockReturnValue([
+			{ id: "hero-1", name: "Gerrin", testUserPermission: () => false },
+		]);
+		const confirm = vi
+			.spyOn(foundry.applications.api.DialogV2, "confirm")
+			.mockResolvedValue(false);
+		foundry.utils.escapeHTML ??= (s) => s;
+		// No player owns Gerrin, so only the Rest is asked about.
+		game.users.filter = () => [];
+
+		await actions["set-active-step"](null, { dataset: { step: "packUp" } });
+
+		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(confirm.mock.calls[0][0].content).toContain("Gerrin");
+		expect(sessionOf(scene).activeStep).toBe("period1");
+	});
+});
+
+describe("unreadyNotice: who the Narrator is told is not ready", () => {
+	const user = (id, active, isGM = false) => ({ id, active, isGM });
+	const heroOwnedBy = (id, name, ...ownerIds) => ({
+		id,
+		name,
+		testUserPermission: (u) => ownerIds.includes(u.id),
+	});
+	let users;
+	beforeEach(() => {
+		users = game.users;
+		game.users = [user("gm", true, true), user("on", true), user("off", false)];
+		game.users.activeGM = null;
+	});
+	afterEach(() => {
+		game.users = users;
+	});
+
+	it("names an online player's hero, and an offline one's marked offline", () => {
+		getCampingHeroes.mockReturnValue([
+			heroOwnedBy("a", "Gerrin", "on"),
+			heroOwnedBy("b", "Arsinia", "off"),
+		]);
+		const notice = unreadyNotice({ heroStates: {} });
+		expect(notice).toContain("Gerrin");
+		expect(notice).toContain("LITM.Ui.camping_not_ready_offline");
+	});
+
+	it("leaves out ready heroes and heroes no player owns", () => {
+		getCampingHeroes.mockReturnValue([
+			heroOwnedBy("a", "Gerrin", "on"),
+			heroOwnedBy("c", "Narrator's own", "gm"),
+		]);
+		expect(unreadyNotice({ heroStates: { a: { ready: true } } })).toBe("");
+	});
+});
+
+describe("campRollUndo: what a camp action roll will change", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("logs the burned tag, single-use tags, and a weakness's Improve mark", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(true);
+		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };
+		const theme = {
+			type: "theme",
+			uuid: "Theme.t",
+			name: "Hunter",
+			parent: {},
+			system: { improve: { value: 1 } },
+		};
+		foundry.utils.fromUuidSync = vi.fn((uuid) =>
+			uuid === "W" ? { parent: theme } : null,
+		);
+
+		const entries = campRollUndo({
+			actorId: "hero",
+			scratchedTags: [
+				{ uuid: "B", name: "bow" },
+				{ uuid: "B2", name: "second" },
+			],
+			powerTags: [
+				{ uuid: "S", name: "potion", isSingleUse: true },
+				{ uuid: "P", name: "plain" },
+			],
+			weaknessTags: [{ uuid: "W", name: "slow", type: "weakness_tag" }],
+		});
+
+		expect(entries).toEqual([
+			{ kind: "scratch", uuid: "B", name: "bow" },
+			{ kind: "scratch", uuid: "S", name: "potion" },
+			{
+				kind: "improve",
+				themeUuid: "Theme.t",
+				before: 1,
+				marks: 1,
+				name: "Hunter",
+			},
+		]);
+	});
+
+	it("logs two weaknesses of one theme as two marks, and a track they fill as kept", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(true);
+		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };
+		const low = {
+			type: "theme",
+			uuid: "T1",
+			name: "Low",
+			parent: {},
+			system: { improve: { value: 0 } },
+		};
+		const high = {
+			type: "theme",
+			uuid: "T2",
+			name: "High",
+			parent: {},
+			system: { improve: { value: 2 } },
+		};
+		const parents = { W1: low, W2: low, W3: high };
+		foundry.utils.fromUuidSync = vi.fn((uuid) => ({ parent: parents[uuid] }));
+		const weak = (uuid) => ({ uuid, name: uuid, type: "weakness_tag" });
+
+		const entries = campRollUndo({
+			weaknessTags: [weak("W1"), weak("W2"), weak("W3")],
+		});
+
+		expect(entries).toEqual([
+			{ kind: "improve", themeUuid: "T1", before: 0, marks: 2, name: "Low" },
+			{ kind: "kept", name: "High" },
+		]);
+	});
+
+	it("logs no Improve when the table marks it by hand", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(false);
+		const tags = {
+			weaknessTags: [{ uuid: "W", name: "slow", type: "weakness_tag" }],
+		};
+		expect(campRollUndo(tags)).toEqual([]);
+	});
+});
+
+describe("the Narrator changes a camp action already made", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	it("puts back only that slot's changes, and frees the slot", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 0, "campAction");
+		state.heroStates["hero-1"].activities[0].campActionDone = true;
+		state.restUndo = [
+			{ kind: "unscratch", uuid: "Rest", name: "rested" },
+			{
+				kind: "scratch",
+				uuid: "Burned",
+				name: "bow",
+				heroId: "hero-1",
+				period: 0,
+			},
+			{
+				kind: "scratch",
+				uuid: "Other",
+				name: "rope",
+				heroId: "hero-1",
+				period: 1,
+			},
+		];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+		const burned = {
+			system: { isScratched: true },
+			update: vi.fn(async () => {}),
+		};
+		foundry.utils.fromUuid.mockImplementation(async (uuid) =>
+			uuid === "Burned" ? burned : null,
+		);
+
+		await enqueueOp("activity", {
+			heroId: "hero-1",
+			period: 0,
+			activity: null,
+		});
+
+		expect(burned.update).toHaveBeenCalledWith({ "system.isScratched": false });
+		expect(sessionOf(scene).restUndo.map((e) => e.uuid)).toEqual([
+			"Rest",
+			"Other",
+		]);
+		expect(
+			sessionOf(scene).heroStates["hero-1"].activities[0].campActionDone,
+		).toBe(false);
+	});
+});
+
+describe("the Narrator's change refused by the camp", () => {
+	afterEach(() => foundry.utils.fromUuid.mockReset());
+
+	it("puts nothing back when the slot stays a camp action made", async () => {
+		const state = defaultCampingState();
+		state.phase = "active";
+		setActivity(state, "hero-1", 1, "reflect");
+		setActivity(state, "hero-1", 0, "campAction");
+		state.heroStates["hero-1"].activities[0].campActionDone = true;
+		state.restUndo = [
+			{
+				kind: "scratch",
+				uuid: "Burned",
+				name: "bow",
+				heroId: "hero-1",
+				period: 0,
+			},
+		];
+		const scene = fakeScene({ camping: state });
+		canvas.scene = scene;
+
+		// Reflect is already taken in Period 2, so the setter refuses it.
+		await enqueueOp("activity", {
+			heroId: "hero-1",
+			period: 0,
+			activity: "reflect",
+		});
+
+		expect(foundry.utils.fromUuid).not.toHaveBeenCalled();
+		expect(sessionOf(scene).restUndo).toHaveLength(1);
+	});
+});
+
+describe("recordCampUndo: the camp that holds the slot", () => {
+	afterEach(() => {
+		delete game.scenes.find;
+	});
+
+	it("logs into the camp whose slot it is, not the bound one the hero is also in", async () => {
+		const bound = defaultCampingState();
+		bound.phase = "active";
+		setActivity(bound, "hero-1", 0, "reflect");
+		const other = defaultCampingState();
+		other.phase = "active";
+		setActivity(other, "hero-1", 0, "campAction");
+		other.heroStates["hero-1"].activities[0].campActionDone = true;
+		const sceneA = fakeScene({ id: "scene-a", camping: bound });
+		const sceneB = fakeScene({ id: "scene-b", camping: other });
+		canvas.scene = sceneA;
+		game.scenes.find = (fn) => [sceneA, sceneB].find(fn);
+
+		await recordCampUndo(
+			"hero-1",
+			[{ kind: "scratch", uuid: "x", name: "x" }],
+			0,
+		);
+
+		expect(sessionOf(sceneA).restUndo).toEqual([]);
+		expect(sessionOf(sceneB).restUndo).toEqual([
+			{ kind: "scratch", uuid: "x", name: "x", heroId: "hero-1", period: 0 },
+		]);
 	});
 });

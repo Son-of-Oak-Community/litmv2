@@ -7,7 +7,9 @@ import {
 	defaultHeroState,
 	defaultQualityTime,
 	ensureHeroState,
+	isLockedByPeriod,
 	isLockedByReady,
+	periodsToApply,
 	removeThreatVignette,
 	SETTERS,
 	setActiveStep,
@@ -63,6 +65,7 @@ describe("defaultHeroState", () => {
 		expect(h.activities[0]).toEqual({
 			activity: null,
 			campActionDetail: "",
+			campActionDone: false,
 			reflectTargetItemId: null,
 			reflectAbandonItemId: null,
 			reflectMilestoneItemId: null,
@@ -832,5 +835,90 @@ describe("SETTERS dispatch table", () => {
 		expect(s.heroStates.h1.activities[0].reflectMilestoneItemId).toBe(
 			"theme-M",
 		);
+	});
+});
+
+describe("periods applied as the camp moves on", () => {
+	const camp = (activeStep, third = false) => {
+		const s = defaultCampingState();
+		s.activeStep = activeStep;
+		if (third) setThirdPeriod(s, "hero-1", true);
+		return s;
+	};
+
+	it("applies every period before the active step, once", () => {
+		expect(periodsToApply(camp("period1"))).toEqual([]);
+		expect(periodsToApply(camp("period2"))).toEqual([0]);
+		expect(periodsToApply(camp("qualityTime"))).toEqual([0, 1]);
+		expect(periodsToApply(camp("qualityTime", true))).toEqual([0, 1, 2]);
+		const s = camp("packUp");
+		s.appliedPeriods = [0];
+		expect(periodsToApply(s)).toEqual([1]);
+	});
+
+	it("locks the activity and Rest of an applied period, for the Narrator too", () => {
+		const s = camp("period2");
+		s.appliedPeriods = [0];
+		const p0 = { heroId: "hero-1", period: 0 };
+		expect(isLockedByPeriod(s, "rest-recover", p0, true)).toBe(true);
+		setActivity(s, "hero-1", 0, "rest");
+		expect(isLockedByPeriod(s, "activity", p0, true)).toBe(true);
+		// A late Reflect can still be picked in a passed period; a Rest can't.
+		const empty = { heroId: "hero-2", period: 0 };
+		expect(
+			isLockedByPeriod(s, "activity", { ...empty, activity: "reflect" }),
+		).toBe(false);
+		expect(
+			isLockedByPeriod(s, "activity", { ...empty, activity: "rest" }),
+		).toBe(true);
+		expect(isLockedByPeriod(s, "activity-detail", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "reflect-target", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "camp-action-done", p0)).toBe(false);
+		expect(isLockedByPeriod(s, "activity", { ...p0, period: 1 })).toBe(false);
+	});
+
+	it("keeps a rolled camp action from its player, not the Narrator", () => {
+		const s = camp("period1");
+		setActivity(s, "hero-1", 0, "campAction");
+		SETTERS["camp-action-done"](s, { heroId: "hero-1", period: 0 });
+		const p0 = { heroId: "hero-1", period: 0 };
+		expect(s.heroStates["hero-1"].activities[0].campActionDone).toBe(true);
+		expect(isLockedByPeriod(s, "activity", p0, false)).toBe(true);
+		expect(isLockedByPeriod(s, "activity", p0, true)).toBe(false);
+		expect(isLockedByReady(s, "camp-action-done", p0)).toBe(false);
+	});
+});
+
+describe("camp-undo: what a camp action changed, for Cancel", () => {
+	it("appends after the Rests already logged, whether or not the hero is Ready", () => {
+		const s = defaultCampingState();
+		s.restUndo = [{ kind: "unscratch", uuid: "a", name: "a" }];
+		const payload = {
+			heroId: "hero-1",
+			entries: [{ kind: "scratch", uuid: "b", name: "b" }],
+		};
+		s.heroStates = { "hero-1": { ready: true } };
+		expect(isLockedByReady(s, "camp-undo", payload)).toBe(false);
+		SETTERS["camp-undo"](s, payload);
+		expect(s.restUndo.map((e) => e.uuid)).toEqual(["a", "b"]);
+	});
+});
+
+describe("camp-undo: only for a camp action still made", () => {
+	it("drops entries of a slot the Narrator has reset", () => {
+		const s = defaultCampingState();
+		setActivity(s, "hero-1", 0, "campAction");
+		const entry = {
+			kind: "create",
+			uuid: "rope",
+			name: "rope",
+			heroId: "hero-1",
+			period: 0,
+		};
+		SETTERS["camp-undo"](s, { heroId: "hero-1", entries: [entry] });
+		expect(s.restUndo).toEqual([]);
+		s.heroStates["hero-1"].activities[0].campActionDone = true;
+		SETTERS["camp-undo"](s, { heroId: "hero-1", entries: [entry] });
+		expect(s.restUndo).toEqual([entry]);
 	});
 });

@@ -9,7 +9,7 @@
 				outcome.label }}}{{/if}}</span>
 			<div class="dice-total-wrapper noflex">{{total}}</div>
 		</div>
-		{{!-- <span class="dice-flavor ellipsis">{{flavor}}</span> --}} {{#if (eq type 'tracked')}}<span
+		{{!-- <span class="dice-flavor ellipsis">{{flavor}}</span> --}} {{#if (or (eq type 'tracked') (eq type 'campAction'))}}<span
 			class="power-total">{{power}} {{localize 'LITM.Tags.power'}}</span>{{/if}}
 		{{#if (eq tradePower -1)}}<span class="litm--trade-power-note">{{localize "LITM.Ui.trade_caution"}}</span>{{/if}}
 		{{#if (eq tradePower 1)}}<span class="litm--trade-power-note">{{localize "LITM.Ui.trade_hedge"}}</span>{{/if}}

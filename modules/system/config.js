@@ -175,6 +175,13 @@ export const ROLL_TYPES = {
 		hasPower: true,
 		outcome: null,
 	},
+	// A camp action is a Detailed roll (p.181): its Power is spent afterwards.
+	campAction: {
+		flavor: () => "LITM.Ui.roll_campAction",
+		effect: () => null,
+		hasPower: true,
+		outcome: null,
+	},
 	mitigate: {
 		flavor: () => "LITM.Ui.roll_mitigate",
 		effect: () => ({

@@ -166,6 +166,22 @@
 						<i class="fas fa-plus" aria-hidden="true"></i>
 						{{#if option.hasTier}}{{localize "LITM.Ui.add_status"}}{{else}}{{localize "LITM.Ui.add_tag"}}{{/if}}
 					</button>
+					{{#if option.backpack}}
+					<ul class="litm--apply-target-chips">
+						<li class="litm--apply-target-chip litm--apply-target-chip--icon">
+							<label data-tooltip="{{localize 'LITM.Ui.create_to_backpack'}}">
+								<input type="radio" name="create-target" value="backpack" {{checked option.backpack.toBackpack}} aria-label="{{localize 'LITM.Ui.create_to_backpack'}}" />
+								<img src="systems/litmv2/assets/media/icons/backpack.svg" alt="" />
+							</label>
+						</li>
+						<li class="litm--apply-target-chip">
+							<label>
+								<input type="radio" name="create-target" value="" {{checked (not option.backpack.toBackpack)}} />
+								<span>{{localize "LITM.Ui.inflict_post_to_chat"}}</span>
+							</label>
+						</li>
+					</ul>
+					{{/if}}
 					{{#if option.targets}}
 					<p class="hint">{{localize "LITM.Ui.inflict_target_hint"}}</p>
 					<ul class="litm--apply-target-chips">

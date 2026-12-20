@@ -60,6 +60,16 @@ export function defaultCampingState() {
 			createdCampsiteEffectIds: [],
 		},
 		heroStates: {},
+		// Period indices (0-2) whose Rest was applied when the camp moved past
+		// them, so later periods can use what it restored. Reflect waits for
+		// Pack Up, which skips these Rests and reads their recap back from
+		// `appliedRecap`.
+		appliedPeriods: [],
+		// Recap stage heroes per applied period ("period1"...), stored at apply
+		// time: the effects they describe are changed or gone by Pack Up.
+		appliedRecap: {},
+		// What those Rests changed, for Cancel to put back (`snapshotRest`).
+		restUndo: [],
 	};
 }
 
@@ -120,6 +130,8 @@ function defaultActivity() {
 	return {
 		activity: null,
 		campActionDetail: "",
+		// The camp action was rolled (or its half Power spent).
+		campActionDone: false,
 		reflectTargetItemId: null,
 		// Core Book p.181: Reflect "is also a good time to reflect on each
 		// theme's Quest and mark Abandon or Milestone if the player sees fit."
@@ -170,11 +182,31 @@ export function setActivity(state, heroId, period, activity) {
 	if (activity && isClaimedElsewhere(h, period, activity)) return;
 	slot.activity = activity;
 	slot.campActionDetail = "";
+	slot.campActionDone = false;
 	slot.reflectTargetItemId = null;
 	slot.reflectAbandonItemId = null;
 	slot.reflectMilestoneItemId = null;
 	slot.restChoices = {};
 	slot.restRecoverTagIds = [];
+}
+
+export function setCampActionDone(state, heroId, period) {
+	const slot = ensureHeroState(state, heroId).activities[period];
+	if (slot?.activity === "campAction") slot.campActionDone = true;
+}
+
+/**
+ * Append what a camp action changed (its roll, its Power spend) to the undo
+ * log Cancel reads, after the Rests already there.
+ */
+export function addCampUndo(state, entries) {
+	if (!Array.isArray(entries)) return;
+	// A spend submitted after the Narrator reset its slot belongs to no action.
+	const done = (e) =>
+		!Number.isInteger(e.period) ||
+		!!state.heroStates?.[e.heroId]?.activities?.[e.period]?.campActionDone;
+	const kept = entries.filter(done);
+	if (kept.length) state.restUndo = [...(state.restUndo ?? []), ...kept];
 }
 
 export function setActivityDetail(state, heroId, period, detail) {
@@ -345,8 +377,58 @@ export function setReady(state, heroId, on, step) {
 
 /** True when an op would edit a hero who has pressed Ready. */
 export function isLockedByReady(state, key, payload) {
-	if (key === "ready" || !payload?.heroId) return false;
+	// The camp marks a finished camp action itself, Ready or not.
+	if (
+		key === "ready" ||
+		key === "camp-action-done" ||
+		key === "camp-undo" ||
+		!payload?.heroId
+	)
+		return false;
 	return !!state.heroStates?.[payload.heroId]?.ready;
+}
+
+// Ops that change what an applied period does: its activity and its Rest.
+// Reflect waits for Pack Up, and nothing of a camp action is applied, so
+// their picks and text stay open.
+const PERIOD_CHOICE_OPS = new Set([
+	"activity",
+	"rest-choice",
+	"rest-tier-delta",
+	"rest-recover",
+]);
+
+/**
+ * True when an op would change a period whose Rest is already applied (for
+ * everyone, the Narrator included: only Cancel puts it back), or would let a
+ * player change a camp action they already rolled.
+ */
+export function isLockedByPeriod(state, key, payload, byGM = false) {
+	const applied = state.appliedPeriods ?? [];
+	if (key === "third-period") return applied.includes(2);
+	if (!PERIOD_CHOICE_OPS.has(key) || !payload?.heroId) return false;
+	const slot = state.heroStates?.[payload.heroId]?.activities?.[payload.period];
+	if (applied.includes(payload.period)) {
+		// Only a Rest is applied on the way: a late Reflect or camp action can
+		// still be picked, but a Rest can be neither changed nor added.
+		if (key !== "activity") return true;
+		if (slot?.activity === "rest" || payload.activity === "rest") return true;
+	}
+	return key === "activity" && !byGM && !!slot?.campActionDone;
+}
+
+/**
+ * Period indices the camp has moved past and not yet applied, in order:
+ * those whose step comes before the active step.
+ */
+export function periodsToApply(state) {
+	const order = stepOrder(state);
+	const at = order.indexOf(state.activeStep);
+	const applied = state.appliedPeriods ?? [];
+	return [0, 1, 2].filter((p) => {
+		const ix = order.indexOf(`period${p + 1}`);
+		return ix !== -1 && ix < at && !applied.includes(p);
+	});
 }
 
 /**
@@ -472,6 +554,9 @@ export const SETTERS = {
 	ready: (s, { heroId, on, step }) => setReady(s, heroId, on, step),
 	activity: (s, { heroId, period, activity }) =>
 		setActivity(s, heroId, period, activity),
+	"camp-action-done": (s, { heroId, period }) =>
+		setCampActionDone(s, heroId, period),
+	"camp-undo": (s, { entries }) => addCampUndo(s, entries),
 	"activity-detail": (s, { heroId, period, value }) =>
 		setActivityDetail(s, heroId, period, value),
 	// The Reflect picks use <select>s — the chosen theme id lands in

@@ -22,7 +22,11 @@ import { localize as t } from "../utils.js";
 import { adjustCounter, readVariableTiers } from "./counter-controls.js";
 import { mitigationPreselect } from "./mitigation.js";
 import { collectScratchableTags } from "./scratch-sources.js";
-import { applySpendIntent, scratchCost } from "./spend-power-service.js";
+import {
+	applySpendIntent,
+	scratchCost,
+	spendUndo,
+} from "./spend-power-service.js";
 import { collectReducibleStatuses } from "./status-sources.js";
 import { parseQuickAddInput } from "./story-tags/story-tag-helpers.js";
 import { StoryTagsStore } from "./story-tags/story-tags-store.js";
@@ -199,6 +203,11 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 		const message = this.messageId ? game.messages.get(this.messageId) : null;
 		this.alreadySpent = message?.getFlag("litmv2", "spentPower") ?? 0;
 		this.power = this.totalPower - this.alreadySpent;
+		// A camp action's created tag is usually an item: it starts in the backpack.
+		this.campAction =
+			options.campAction ?? message?.rolls?.[0]?.litm?.type === "campAction";
+		this.campPeriod =
+			options.campPeriod ?? message?.rolls?.[0]?.litm?.campPeriod ?? null;
 		this.spendingOptions = [
 			{
 				id: "create_recover_tag",
@@ -306,6 +315,8 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 				if (o.id === "scratch_tag") return { ...o, scratchGroups };
 				if (o.id === "reduce_status") return { ...o, statusGroups };
 				if (o.id === "inflict_status") return { ...o, targets: inflictTargets };
+				if (o.id === "create_recover_tag" && actor?.system?.backpackItem)
+					return { ...o, backpack: { toBackpack: this.campAction } };
 				return o;
 			});
 
@@ -776,7 +787,21 @@ export class SpendPowerApp extends foundry.applications.api.HandlebarsApplicatio
 	static async #onSubmit(_event, form, _formData) {
 		const actor = game.actors.get(this.actorId);
 		const intent = parseSpendIntent(form, this);
-		const { results } = await applySpendIntent(actor, intent);
+		// Filled as each option lands: a spend that fails partway still logs
+		// what it already changed, for Cancel.
+		const results = [];
+		try {
+			await applySpendIntent(actor, intent, results);
+		} finally {
+			if (this.campAction) {
+				const { recordCampUndo } = await import("./camping/camping-scene.js");
+				recordCampUndo(
+					this.actorId,
+					spendUndo(intent, results),
+					this.campPeriod,
+				);
+			}
+		}
 		await postSpendChat(actor, intent, results);
 	}
 }
@@ -1014,6 +1039,9 @@ export function parseSpendIntent(form, dialog) {
 		// Inflict's optional target chip — "" (post to chat) parses to null,
 		// which keeps the legacy draggable-chat-chip behavior. The uuid names
 		// the document: an unlinked token shares its world actor's id.
+		const createTarget = li.querySelector(
+			"input[name='create-target']:checked",
+		);
 		const inflictTarget = li.querySelector(
 			"input[name='inflict-target']:checked",
 		);
@@ -1025,6 +1053,7 @@ export function parseSpendIntent(form, dialog) {
 			hasTier,
 			draggable: !!option.draggable,
 			entries,
+			toBackpack: createTarget?.value === "backpack",
 			targetActorId: inflictTarget?.value || null,
 			targetActorUuid: inflictTarget?.dataset?.actorUuid || null,
 		});

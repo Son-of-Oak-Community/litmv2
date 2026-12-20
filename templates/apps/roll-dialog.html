@@ -124,7 +124,7 @@
 						data-tooltip="{{#if (eq opt.key 'sacrifice')}}{{localize 'LITM.Ui.sacrifice_propose_hint'}}{{else}}{{localize opt.label}}{{/if}}" aria-label="{{localize opt.label}}">
 						<input type="radio" name="type" value="{{opt.key}}" {{checked (eq opt.key ../type)}}
 							{{#if opt.disabled}}disabled aria-disabled="true"{{/if}} />
-						<i class="fa-solid {{#if (eq opt.key "sacrifice")}}fa-skull{{else if (eq opt.key "quick")}}fa-rabbit-running{{else if (eq opt.key "tracked")}}fa-chess-knight{{else}}fa-user-shield{{/if}}" aria-hidden="true"></i>
+						<i class="fa-solid {{#if (eq opt.key "sacrifice")}}fa-skull{{else if (eq opt.key "quick")}}fa-rabbit-running{{else if (eq opt.key "tracked")}}fa-chess-knight{{else if (eq opt.key "campAction")}}fa-fire{{else}}fa-user-shield{{/if}}" aria-hidden="true"></i>
 					</label>
 					{{/each}}
 				</span>

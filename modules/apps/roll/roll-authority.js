@@ -148,19 +148,24 @@ export function canInitiateRoll({ isGM = false, playerInitiatedRolls = true }) {
  * The Narrator is never moderated, and neither is an Acting Together roll: the
  * Narrator owns that dialog and is the one pressing Roll.
  *
+ * A camp action always goes past the Narrator, whatever the setting: it is
+ * the one roll a player starts from the camp window, unprompted.
+ *
  * @param {object} args
  * @param {boolean} [args.isGM]
  * @param {boolean} [args.requireApproval]
  * @param {boolean} [args.isGroupRoll]
+ * @param {string} [args.type] The roll's move.
  * @returns {boolean}
  */
 export function requiresRollApproval({
 	isGM = false,
 	requireApproval = false,
 	isGroupRoll = false,
+	type = "quick",
 } = {}) {
 	if (isGM || isGroupRoll) return false;
-	return !!requireApproval;
+	return !!requireApproval || type === "campAction";
 }
 
 /**

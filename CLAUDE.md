@@ -391,6 +391,43 @@ or imported scene loses its `camping` flag (`preCreateScene`), since a second
 session sharing the campId would sweep the original's tags at Pack Up. Cancel
 on a begun camp asks the Narrator first; setup cancels silently.
 
+A period's Rest applies when the camp moves past it (the `active-step` op,
+`applyPassedPeriods`), not at Pack Up, so the next period can use what it
+restored. Reflect still waits for Pack Up: it marks tracks and can post
+"Choose Improvement" cards, which Cancel could not take back. The period is
+marked in `appliedPeriods` before anything changes, its recap stored in
+`appliedRecap` and what it changed in `restUndo` (`snapshotRest`); Pack Up
+skips that Rest (a Hero with no stored recap there joined later: theirs is
+built), and Cancel puts it back (`undoRest`), leaving any status that changed
+again since, or whose name was given again. A camp action adds to the same
+log (`recordCampUndo`, op `camp-undo`): its roll's burned and single-use tags
+and Improve mark (`campRollUndo`, read in the `litm.roll` hook, before the
+post-roll bookkeeping), and its Power spend's created, recovered and scratched
+tags (`spendUndo`). Each is put back only while still as the camp left it;
+statuses changed with Power are only named in the warning. Entries carry the
+camp action's `heroId` and `period`: when the Narrator changes a slot already
+made (after a confirm), that slot's entries are put back and leave the log
+(`undoCampAction`), so it can be made again. An applied period's Rest is
+locked for everyone (`isLockedByPeriod`); a late Reflect or camp action can
+still be picked there. A timeline jump that passes a period holding a Rest
+asks first (`confirmSkippedRests`); Next never passes one.
+
+A camp action is its own roll type (`campAction`): Detailed (has Power),
+always moderated for players (`requiresRollApproval`), its half-Power spend
+too (`spendHalf` in the request; `executeRoll` opens the spend on approval),
+no other move pickable from it, and marked `campActionDone` once rolled or
+spent (`markCampActionDone`, via the `litm.roll` hook and the roll's
+`campPeriod`; the camp is found by that slot, not by the scene in view). The
+camp won't launch a Hero's camp action while any of theirs is waiting in
+chat (`awaitingNarrator`, `moderation.js`), nor does the sheet's Roll button
+touch it then. Closing its window without rolling, or that button, turns it
+back into a Quick roll.
+A story tag created in a camping hero's backpack while the camp runs (a camp
+action's crafted item) is added to `backpackKept` by the queue's owner, so
+Pack Up keeps it unless the player unticks it. Spend Power's "Create a tag" can
+put its tags there (`toBackpack`); it starts that way on a camp action's roll
+and its half-Power spend (`SpendPowerApp`'s `campAction`), on chat otherwise.
+
 ### Sockets
 
 Namespace `system.litmv2`. Events cover roll-dialog open/sync/close, GM moderation, GM-proxied mutation of unowned documents (scratch, Improve marks, apply success/status, hero creation), story tags, and camping. Canonical list and payload shapes: `modules/system/sockets.js` — read it rather than guessing an event name.

@@ -152,7 +152,7 @@ export class LitmRoll extends foundry.dice.Roll {
 			user: game.user.id,
 			isOwner: game.user.isGM || this.actor?.isOwner,
 			canSpendPower:
-				(this.litm.type === "tracked" || this.litm.type === "mitigate") &&
+				["tracked", "mitigate", "campAction"].includes(this.litm.type) &&
 				(this.outcome.label === "success" || this.outcome.label === "snc") &&
 				this.power > 0,
 			// With automatic Improve marking disabled, offer the manual button

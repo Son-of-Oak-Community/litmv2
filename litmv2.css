@@ -4641,6 +4641,17 @@ section.standard-form.litm-theme-browser-body {
 	flex: none;
 }
 
+/* An icon-only chip (Spend Power's "Into the Backpack"): the icon is not a
+   portrait, so no crop, and even padding keeps the selected pill visible. */
+.litm--apply-target-chip--icon > label {
+	padding: var(--spacer-2) var(--spacer-8);
+}
+
+.litm--apply-target-chip--icon img {
+	border-radius: 0;
+	object-fit: contain;
+}
+
 .litm--apply-target-chip span {
 	white-space: nowrap;
 	overflow: hidden;

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LitmRollDialog } from "../modules/apps/roll/roll-dialog.js";
 import { Sockets } from "../modules/system/sockets.js";
-import { setPlayer } from "./__helpers__/users.js";
+import { setGM, setPlayer } from "./__helpers__/users.js";
 
 // A camp action is rolled from the camping wizard, which hands the dialog a
 // sojourn bonus. The bonus has no form control, so it reaches the dice only
@@ -108,19 +108,34 @@ describe("a camp action's sojourn bonus", () => {
 		);
 	});
 
-	it("does not follow the roll to another move", () => {
+	it("does not follow the roll to a reaction", () => {
 		const dialog = make();
-		dialog.setCampAction({ sojournBonus: 2 });
-		dialog.setType("quick");
+		dialog.setCampAction({ sojournBonus: 2, period: 1 });
+		dialog.setType("mitigate");
 		expect(dialog.totalPower).toBe(0);
 		expect(dialog.extractRollData()).toMatchObject({
-			type: "quick",
+			type: "mitigate",
 			modifier: 0,
+			campPeriod: null,
+		});
+	});
+
+	it("offers no other move while it is a camp action", () => {
+		const dialog = make();
+		dialog.setCampAction({ sojournBonus: 2, period: 1 });
+		for (const move of ["quick", "tracked", "sacrifice"]) dialog.setType(move);
+		expect(dialog.type).toBe("campAction");
+		expect(dialog.extractRollData()).toMatchObject({
+			type: "campAction",
+			modifier: 2,
+			campPeriod: 1,
 		});
 	});
 });
 
 describe("spending half instead of rolling a camp action", () => {
+	// The Narrator spends at once; a player asks first (below).
+	beforeEach(() => setGM());
 	const campDialog = (tags, sojournBonus = 0) => {
 		const dialog = make();
 		dialog.close = vi.fn(async () => {});
@@ -140,7 +155,13 @@ describe("spending half instead of rolling a camp action", () => {
 		async (tags, bonus, half) => {
 			await spendHalf(campDialog(tags, bonus));
 			expect(spendPower.opened).toEqual([
-				{ actorId: "hero", power: half, force: true },
+				{
+					actorId: "hero",
+					power: half,
+					campAction: true,
+					campPeriod: null,
+					force: true,
+				},
 			]);
 		},
 	);
@@ -163,5 +184,76 @@ describe("spending half instead of rolling a camp action", () => {
 		expect(spendPower.opened).toEqual([]);
 		expect(dialog.close).not.toHaveBeenCalled();
 		expect(dialog.type).toBe("campAction");
+	});
+});
+
+describe("a player's camp action", () => {
+	it("asks the Narrator before spending half, and spends nothing yet", async () => {
+		const dialog = make();
+		dialog.close = vi.fn(async () => {});
+		dialog.rollRefusal = () => false;
+		dialog._createModerationRequest = vi.fn(async () => {});
+		dialog.setSelection(powerTag("a"), "positive", "player");
+		dialog.setCampAction({ sojournBonus: 0, period: 1 });
+
+		await spendHalf(dialog);
+
+		expect(dialog._createModerationRequest).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "campAction",
+				campPeriod: 1,
+				spendHalf: true,
+			}),
+		);
+		expect(spendPower.opened).toEqual([]);
+		expect(dialog.close).toHaveBeenCalledWith({ submitted: true });
+	});
+
+	it("sends one request for a double press of Spend half", async () => {
+		const dialog = make();
+		dialog.close = vi.fn(async () => {});
+		dialog.rollRefusal = () => false;
+		let finish;
+		dialog._createModerationRequest = vi.fn(
+			() => new Promise((r) => (finish = r)),
+		);
+		dialog.setSelection(powerTag("a"), "positive", "player");
+		dialog.setCampAction({ sojournBonus: 0, period: 1 });
+
+		const first = spendHalf(dialog);
+		await spendHalf(dialog);
+		finish();
+		await first;
+
+		expect(dialog._createModerationRequest).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves for an ordinary roll from the sheet keeping its tags", () => {
+		const dialog = make();
+		dialog.setSelection(powerTag("a"), "positive", "player");
+		dialog.setCampAction({ sojournBonus: 2, period: 1 });
+
+		dialog.leaveCampAction();
+
+		expect(dialog.type).toBe("quick");
+		expect(dialog.selections.size).toBe(1);
+		expect(dialog.extractRollData()).toMatchObject({ modifier: 0 });
+	});
+
+	it("closed without rolling, leaves the window an ordinary roll", async () => {
+		vi.spyOn(
+			foundry.applications.api.ApplicationV2.prototype,
+			"close",
+		).mockResolvedValue(undefined);
+		const dialog = make();
+		dialog.setCampAction({ sojournBonus: 2, period: 1 });
+
+		await dialog.close();
+
+		expect(dialog.type).toBe("quick");
+		expect(dialog.extractRollData()).toMatchObject({
+			modifier: 0,
+			campPeriod: null,
+		});
 	});
 });
