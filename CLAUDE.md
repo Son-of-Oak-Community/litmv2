@@ -185,8 +185,9 @@ unit-tested):
   (`canEditTradePower`). Sacrifice is its own move, first on the move bar,
   with Quick still the default. The player elects it (p.159), so it is the
   roller's option on that bar (`canToggleSacrifice`), never the Narrator's for
-  them: from any move on their own roll, and on a called roll of any move it
-  is Sacrifice or the called move, nothing else. The move a Sacrifice
+  them: from any move on their own roll except a camp action (Camping
+  below), and on a called roll of any move it is Sacrifice or the called
+  move, nothing else. The move a Sacrifice
   replaced is kept to go back to (`#moveBeforeSacrifice`, this client only),
   Reaction context included. `#canPickType` is the per-option
   rule the template, `#handleTypeChange` and `setType` share. It never appears
@@ -396,32 +397,47 @@ A period's Rest applies when the camp moves past it (the `active-step` op,
 restored. Reflect still waits for Pack Up: it marks tracks and can post
 "Choose Improvement" cards, which Cancel could not take back. The period is
 marked in `appliedPeriods` before anything changes, its recap stored in
-`appliedRecap` and what it changed in `restUndo` (`snapshotRest`); Pack Up
+`appliedRecap` and what it changed in `restUndo` (`snapshotRest`). Players
+read the scene flag, so a hidden status's entry is only a placeholder there:
+the entry itself stays in the applying GM's browser (`splitHiddenUndo`,
+`storeHiddenUndo`), and Cancel on another GM's client names it as kept. Pack Up
 skips that Rest (a Hero with no stored recap there joined later: theirs is
 built), and Cancel puts it back (`undoRest`), leaving any status that changed
 again since, or whose name was given again. A camp action adds to the same
 log (`recordCampUndo`, op `camp-undo`): its roll's burned and single-use tags
 and Improve mark (`campRollUndo`, read in the `litm.roll` hook, before the
 post-roll bookkeeping), and its Power spend's created, recovered and scratched
-tags (`spendUndo`). Each is put back only while still as the camp left it;
-statuses changed with Power are only named in the warning. Entries carry the
+tags (`spendUndo`). Each is put back only while still as the camp left it (a
+made tag only while it keeps its name), each on its own, so one that fails is
+named and the rest still go back; statuses changed with Power are only named
+in the warning. `camp-undo` is client input the GM acts on: from a non-GM it
+is taken only for a Hero the sender owns, and only the entries that Hero's
+camp action could have made (`guardPlayerOp`, `acceptPlayerUndo`);
+`camp-action-done` needs the same owner, and `active-step` comes from a
+Narrator only. Entries carry the
 camp action's `heroId` and `period`: when the Narrator changes a slot already
 made (after a confirm), that slot's entries are put back and leave the log
-(`undoCampAction`), so it can be made again. An applied period's Rest is
+(`undoCampAction`), so it can be made again; a later Rest's recovery of a
+tag that action burned leaves the log with it. An applied period's Rest is
 locked for everyone (`isLockedByPeriod`); a late Reflect or camp action can
 still be picked there. A timeline jump that passes a period holding a Rest
-asks first (`confirmSkippedRests`); Next never passes one.
+asks first (`confirmSkippedRests`). Next or a jump that would apply a Rest
+with nothing chosen for it asks first too (`unfinishedRestHeroIds`).
 
-A camp action is its own roll type (`campAction`): Detailed (has Power),
-always moderated for players (`requiresRollApproval`), its half-Power spend
-too (`spendHalf` in the request; `executeRoll` opens the spend on approval),
-no other move pickable from it, and marked `campActionDone` once rolled or
+A camp action is its own roll type (`campAction`): Detailed (has Power, Push,
+the Narrator's Consequences panel; the card's retype menu leaves it alone),
+moderated for players when `require_roll_approval` is on, like any roll
+(`requiresRollApproval`), its half-Power spend too (`spendHalf` in the
+request; `executeRoll` opens the spend on approval), no other move pickable
+from it, Sacrifice included (the one exception to Sacrifice from any move),
+and marked `campActionDone` once rolled or
 spent (`markCampActionDone`, via the `litm.roll` hook and the roll's
 `campPeriod`; the camp is found by that slot, not by the scene in view). The
 camp won't launch a Hero's camp action while any of theirs is waiting in
 chat (`awaitingNarrator`, `moderation.js`), nor does the sheet's Roll button
 touch it then. Closing its window without rolling, or that button, turns it
 back into a Quick roll.
+
 A story tag created in a camping hero's backpack while the camp runs (a camp
 action's crafted item) is added to `backpackKept` by the queue's owner, so
 Pack Up keeps it unless the player unticks it. Spend Power's "Create a tag" can
