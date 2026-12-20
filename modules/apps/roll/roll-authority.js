@@ -148,24 +148,24 @@ export function canInitiateRoll({ isGM = false, playerInitiatedRolls = true }) {
  * The Narrator is never moderated, and neither is an Acting Together roll: the
  * Narrator owns that dialog and is the one pressing Roll.
  *
- * A camp action always goes past the Narrator, whatever the setting: it is
- * the one roll a player starts from the camp window, unprompted.
+ * A camp action follows the setting like any other roll, and so does its
+ * half-Power spend: the table that wants the last word asks for it once.
  *
  * @param {object} args
  * @param {boolean} [args.isGM]
  * @param {boolean} [args.requireApproval]
  * @param {boolean} [args.isGroupRoll]
- * @param {string} [args.type] The roll's move.
+ * @param {string} [args.type] The roll's move. Every move follows the
+ *   setting today; it stays an argument so a caller (or module) can pass it.
  * @returns {boolean}
  */
 export function requiresRollApproval({
 	isGM = false,
 	requireApproval = false,
 	isGroupRoll = false,
-	type = "quick",
 } = {}) {
 	if (isGM || isGroupRoll) return false;
-	return !!requireApproval || type === "campAction";
+	return !!requireApproval;
 }
 
 /**

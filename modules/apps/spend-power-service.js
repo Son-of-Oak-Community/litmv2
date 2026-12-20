@@ -768,7 +768,9 @@ async function _applyToBackpack(actor, opt, charge) {
 		created.push({ uuid: effect.uuid, name: effect.name });
 	}
 	if (!made.length) return { power: 0, body: "" };
-	const applied = _applyDefault({ ...opt, entries: made });
+	// Already in the backpack: named on the card, not offered as a chip to
+	// drag, which would make a second copy.
+	const applied = _applyDefault({ ...opt, entries: made, draggable: false });
 	charge(applied.power);
 	return { ...applied, created };
 }

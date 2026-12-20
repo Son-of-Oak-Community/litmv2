@@ -135,9 +135,10 @@ describe("applySpendIntent: free-text options", () => {
 				system: expect.objectContaining({ isSingleUse: false }),
 			}),
 		]);
+		// Named, not offered as chips to drag: a dragged chip made a second copy.
 		expect(results[0]).toMatchObject({
 			power: 3,
-			body: "[healing potion!] [rope]",
+			body: "<em>healing potion</em> <em>rope</em>",
 		});
 		expect(totalSpent).toBe(3);
 	});
