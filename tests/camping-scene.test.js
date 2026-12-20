@@ -1655,6 +1655,30 @@ describe("campRollUndo: what a camp action roll will change", () => {
 		]);
 	});
 
+	// Adjudicator, round 2: the log sits in the scene flag, so a tag the roll
+	// card conceals is concealed here too.
+	it("names a hidden or concealed tag as the roll card does", () => {
+		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(false);
+		foundry.utils.fromUuidSync = vi.fn((uuid) =>
+			uuid === "H" ? { system: { isHidden: true } } : { system: {} },
+		);
+
+		const entries = campRollUndo({
+			actorId: "hero",
+			scratchedTags: [{ uuid: "H", name: "secret blade" }],
+			powerTags: [
+				{ uuid: "C", name: "masked", isSingleUse: true, concealedAtRoll: true },
+				{ uuid: "V", name: "rope", isSingleUse: true },
+			],
+		});
+
+		expect(entries.map((e) => e.name)).toEqual([
+			"LITM.Ui.roll_concealed_tag",
+			"LITM.Ui.roll_concealed_tag",
+			"rope",
+		]);
+	});
+
 	it("logs two weaknesses of one theme as two marks, and a track they fill as kept", () => {
 		vi.spyOn(LitmSettings, "autoMarkImprove", "get").mockReturnValue(true);
 		CONFIG.litmv2 = { ...CONFIG.litmv2, improveThreshold: 3 };

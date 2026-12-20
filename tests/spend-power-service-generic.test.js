@@ -535,7 +535,12 @@ describe("spendUndo: what a camp action's Power changed, for Cancel", () => {
 					{ name: "scene tag", isScratched: true },
 				],
 			},
-			{ kind: "statusPicker", optionId: "reduce_status", power: 1 },
+			{
+				kind: "statusPicker",
+				optionId: "reduce_status",
+				power: 1,
+				publicNames: ["tired"],
+			},
 			{ kind: "default", optionId: "inflict_status", power: 1 },
 			{ kind: "default", optionId: "inflict_status", power: 0 },
 			{ kind: "default", optionId: "chat", power: 1 },
@@ -580,5 +585,43 @@ describe("spendUndo: a hidden status reduced with a camp action's Power", () => 
 			{ kind: "kept", name: "LITM.Ui.roll_concealed_tag" },
 			{ kind: "kept", name: "tired" },
 		]);
+	});
+});
+
+// Adjudicator, round 2: a reduction to nothing deletes the status before
+// spendUndo runs, so the public name is taken while it still exists.
+describe("spendUndo: a hidden status reduced to nothing", () => {
+	it("uses the name the spend recorded, and never the raw name for a gone status", () => {
+		const intent = {
+			options: [
+				{
+					optionId: "reduce_status",
+					reductions: [{ effectId: "gone", name: "cursed" }],
+				},
+			],
+		};
+		const actor = { allApplicableEffects: () => [] };
+		const concealed = { kind: "kept", name: "LITM.Ui.roll_concealed_tag" };
+
+		const recorded = spendUndo(
+			intent,
+			[
+				{
+					kind: "statusPicker",
+					optionId: "reduce_status",
+					power: 1,
+					publicNames: ["LITM.Ui.roll_concealed_tag"],
+				},
+			],
+			actor,
+		);
+		const unrecorded = spendUndo(
+			intent,
+			[{ kind: "statusPicker", optionId: "reduce_status", power: 1 }],
+			actor,
+		);
+
+		expect(recorded).toEqual([concealed]);
+		expect(unrecorded).toEqual([concealed]);
 	});
 });

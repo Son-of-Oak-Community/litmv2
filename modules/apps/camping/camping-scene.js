@@ -340,9 +340,17 @@ export function recordCampUndo(heroId, entries, period) {
  * @returns {object[]} Undo entries for {@link recordCampUndo}
  */
 export function campRollUndo(litm) {
+	// Named as the roll card names them: the log sits in the scene flag.
+	const publicName = (tag) =>
+		tag.concealedAtRoll ||
+		tag.effectHiddenAtRoll ||
+		foundry.utils.fromUuidSync?.(tag.uuid ?? "", { strict: false })?.system
+			?.isHidden
+			? t("LITM.Ui.roll_concealed_tag")
+			: tag.name;
 	const entries = tagsToScratch(litm ?? {})
 		.filter((tag) => tag.uuid)
-		.map((tag) => ({ kind: "scratch", uuid: tag.uuid, name: tag.name }));
+		.map((tag) => ({ kind: "scratch", uuid: tag.uuid, name: publicName(tag) }));
 	if (!LitmSettings.autoMarkImprove) return entries;
 	const hero = game.actors?.get(litm.actorId);
 	const marks = new Map();
