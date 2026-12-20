@@ -675,6 +675,7 @@
 			"evolution_promise_pending_tooltip": "Extra Promise is waiting. Record the current Moment of Fulfillment on this sheet to apply it.",
 			"evolution_promise_reaches_mof": "This reaches a Moment of Fulfillment.",
 			"evolution_quest_required": "The new theme needs a Quest.",
+			"evolution_quest_must_change": "Revise the theme's Quest to fit the evolved theme.",
 			"evolution_replace_unfinished": "The old theme was removed, but the new theme could not be finished. Fill in its name, weakness tag and Quest on the sheet.",
 			"evolution_replaced_notification": "{actor} replaced their theme with {theme}.",
 			"evolution_target_missing": "The theme being evolved is no longer available.",

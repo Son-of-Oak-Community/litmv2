@@ -46,6 +46,7 @@ import {
 import {
 	kitTagEffects,
 	kitThemeUpdate,
+	restoreScratchedTags,
 	wipeNonTitleTagEffects,
 } from "./theme-template.js";
 
@@ -247,6 +248,7 @@ async function applyExpansion({
 	newThemebook,
 	newLevel,
 	newQuest,
+	newDescription,
 	newWeakness,
 }) {
 	// 1) Renormalize the milestone-completed theme: track to 0, new Quest.
@@ -266,6 +268,7 @@ async function applyExpansion({
 		newThemebook,
 		newLevel,
 		newQuest,
+		newDescription,
 		traded: syntheticTradedFromCaps(targetCaps),
 		renames: [],
 		isFellowship: false,
@@ -273,6 +276,9 @@ async function applyExpansion({
 		oldName: targetTheme.name,
 		newWeakness,
 	});
+
+	// 3) The Expand is finished: the Milestone theme's scratched tags return.
+	await restoreScratchedTags(currentTheme);
 }
 
 /**
@@ -333,6 +339,7 @@ function buildThemeUpdate({
 	newThemebook,
 	newLevel,
 	newQuest,
+	newDescription,
 	traded,
 	renames,
 }) {
@@ -344,6 +351,10 @@ function buildThemeUpdate({
 		"system.quest.tracks.milestone.value": 0,
 		"system.quest.tracks.abandon.value": 0,
 	};
+	// A themebook taken in the wizard brings its description.
+	if (newDescription !== undefined) {
+		update["system.description"] = newDescription;
+	}
 
 	if (mode === "evolve") {
 		const tradedSpecialIdx = new Set(
@@ -445,6 +456,7 @@ async function applyTransformation({
 	newThemebook,
 	newLevel,
 	newQuest,
+	newDescription,
 	traded,
 	renames = [],
 	isFellowship,
@@ -487,6 +499,7 @@ async function applyTransformation({
 		newThemebook,
 		newLevel,
 		newQuest,
+		newDescription,
 		traded,
 		renames,
 	});
@@ -509,6 +522,9 @@ async function applyTransformation({
 	if (promiseGained > 0) {
 		await applyPromiseToActor(actor, promiseGained);
 	}
+
+	// The Evolve is finished: its scratched tags return.
+	if (mode === "evolve") await restoreScratchedTags(theme);
 
 	Hooks.callAll("litm.themeAdvanced", actor, theme, {
 		...update,
@@ -610,6 +626,7 @@ async function submitExpand({
 	newThemebook,
 	newLevel,
 	newQuest,
+	newDescription,
 	messageId,
 	close,
 }) {
@@ -624,7 +641,11 @@ async function submitExpand({
 		return;
 	}
 	const newCurrentQuest = `${fd.thisQuest ?? ""}`.trim();
-	if (!newCurrentQuest) {
+	const oldQuest = `${theme.system?.quest?.description ?? ""}`.trim();
+	if (
+		!newCurrentQuest ||
+		newCurrentQuest.toLowerCase() === oldQuest.toLowerCase()
+	) {
 		ui.notifications?.warn(t("LITM.Ui.evolution_expand_quest_required"));
 		return;
 	}
@@ -638,6 +659,7 @@ async function submitExpand({
 		newThemebook,
 		newLevel,
 		newQuest,
+		newDescription,
 		newWeakness: `${fd.weakness ?? ""}`.trim(),
 	});
 	await markSourceMessageResolved(messageId);
@@ -759,6 +781,9 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 
 	#dragDrop = null;
 
+	/** The themebook last taken in this wizard, for its description. */
+	#book = null;
+
 	/** Settles {@link ThemeEvolutionWizard#done}. */
 	#settle;
 
@@ -850,10 +875,11 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 			milestoneFull &&
 			otherThemes.length > 0;
 
-		const modeOptions = [
-			{ value: "evolve", label: t("LITM.Ui.evolve_theme") },
-			{ value: "replace", label: t("LITM.Ui.replace_theme") },
-		];
+		// Replace is the Abandon path (p.190): offered only once Abandon is full.
+		const modeOptions = [{ value: "evolve", label: t("LITM.Ui.evolve_theme") }];
+		if (abandonFull) {
+			modeOptions.push({ value: "replace", label: t("LITM.Ui.replace_theme") });
+		}
 		if (expandAvailable) {
 			modeOptions.push({ value: "expand", label: t("LITM.Ui.expand_theme") });
 		}
@@ -1006,6 +1032,7 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 			ui.notifications?.warn(t("LITM.Ui.evolution_drop_theme_kind_mismatch"));
 			return false;
 		}
+		this.#book = book;
 		const field = html.querySelector("input[name='themebook']");
 		if (field) field.value = book.name;
 		const label = html.querySelector("[data-role='themebook-name']");
@@ -1082,6 +1109,14 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 		const newThemebook = `${fd.themebook ?? ""}`.trim();
 		const newLevel = `${fd.level ?? ""}`.trim();
 		const newQuest = `${fd.quest ?? ""}`;
+		// An Evolve keeps the theme, so re-dropping its own book keeps the
+		// description the player wrote; Replace and Expand make a new theme.
+		const newDescription =
+			this.#book &&
+			this.#book.name === newThemebook &&
+			!(mode === "evolve" && newThemebook === (theme.system?.themebook ?? ""))
+				? (this.#book.system?.description ?? "")
+				: undefined;
 
 		if (!newName) {
 			ui.notifications?.warn(t("LITM.Ui.evolution_name_required"));
@@ -1089,17 +1124,24 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 		}
 
 		// A new theme — Replace, or the one Expand replaces — needs its one
-		// weakness tag and its Quest (Core Book p.192).
+		// weakness tag (Core Book p.192). Every path needs a Quest, and Evolve
+		// revises the one it had (p.190).
 		const newWeakness = `${fd.weakness ?? ""}`.trim();
-		if (mode !== "evolve") {
-			if (!newWeakness) {
-				ui.notifications?.warn(t("LITM.Ui.evolution_weakness_required"));
-				return;
-			}
-			if (!newQuest.trim()) {
-				ui.notifications?.warn(t("LITM.Ui.evolution_quest_required"));
-				return;
-			}
+		if (mode !== "evolve" && !newWeakness) {
+			ui.notifications?.warn(t("LITM.Ui.evolution_weakness_required"));
+			return;
+		}
+		if (!newQuest.trim()) {
+			ui.notifications?.warn(t("LITM.Ui.evolution_quest_required"));
+			return;
+		}
+		const oldQuest = `${theme.system?.quest?.description ?? ""}`;
+		if (
+			mode === "evolve" &&
+			newQuest.trim().toLowerCase() === oldQuest.trim().toLowerCase()
+		) {
+			ui.notifications?.warn(t("LITM.Ui.evolution_quest_must_change"));
+			return;
 		}
 
 		if (mode === "expand") {
@@ -1111,6 +1153,7 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 				newThemebook,
 				newLevel,
 				newQuest,
+				newDescription,
 				messageId: this.messageId,
 				close: () => {
 					this.#settle(true);
@@ -1154,6 +1197,7 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 				newThemebook,
 				newLevel,
 				newQuest,
+				newDescription,
 				traded,
 				renames,
 				isFellowship,

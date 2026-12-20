@@ -444,6 +444,36 @@ describe("ThemeEvolutionWizard forced Replace", () => {
 		});
 	});
 
+	// p.190: Replace is the Abandon path; a full Milestone alone offers
+	// Evolve and Expand, never Replace.
+	it.each([
+		["Milestone full", { milestone: 3, abandon: 0 }, ["evolve", "expand"]],
+		[
+			"Milestone and Abandon full",
+			{ milestone: 3, abandon: 3 },
+			["evolve", "replace", "expand"],
+		],
+	])("offers the paths a theme with %s may take", async (_, tracks, paths) => {
+		const theme = fakeTheme({ name: "Ranger" });
+		theme.system.quest.tracks = {
+			milestone: { value: tracks.milestone },
+			abandon: { value: tracks.abandon },
+		};
+		const other = fakeTheme({ name: "Other" });
+		const actor = fakeActor({ system: { promise: 0 } });
+		const items = [theme, other];
+		actor.items = Object.assign(items, {
+			get: vi.fn((id) => items.find((i) => i.id === id)),
+		});
+		game.actors.get = vi.fn(() => actor);
+		const ctx = await new ThemeEvolutionWizard({
+			actorId: actor.id,
+			themeId: theme.id,
+		})._prepareContext();
+		expect(ctx.showPathPicker).toBe(true);
+		expect(ctx.modeOptions.map((o) => o.value)).toEqual(paths);
+	});
+
 	// p.192: +1 for the replacement, +1 per power tag beyond the third (the
 	// title tag is one of the three), +1 per weakness tag beyond the first,
 	// +1 per Special Improvement. Only tags and specials the Hero has gained

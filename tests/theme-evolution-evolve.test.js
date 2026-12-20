@@ -104,6 +104,33 @@ async function confirm(wizard, form) {
 	await ThemeEvolutionWizard.DEFAULT_OPTIONS.actions.confirm.call(wizard);
 }
 
+/** Drop a themebook named `name` on the wizard, as from the sidebar. */
+async function dropBook(wizard, name) {
+	let drop;
+	foundry.applications.ux = {
+		...originalUx,
+		DragDrop: {
+			implementation: class {
+				constructor(options) {
+					drop = options.callbacks.drop;
+				}
+			},
+		},
+		TextEditor: {
+			implementation: {
+				getDragEventData: () => ({ type: "Item", uuid: "Item.book" }),
+			},
+		},
+	};
+	void wizard._dragDrop;
+	foundry.utils.fromUuid.mockResolvedValueOnce({
+		type: "themebook",
+		name,
+		system: { description: "<p>Of roads.</p>" },
+	});
+	await drop({});
+}
+
 /** An Evolve form: a new title and a new themebook. */
 const evolveForm = (extra = {}) => ({
 	mode: "evolve",
@@ -173,11 +200,11 @@ describe("Evolve: the theme carries on", () => {
 		expect(actor.update).toHaveBeenCalledWith({ "system.promise": 2 });
 	});
 
-	it("needs no weakness tag and no Quest, unlike a new theme", async () => {
+	it("needs no weakness tag, unlike a new theme", async () => {
 		const theme = fakeTheme();
 		const { wizard } = wizardOn(theme);
 
-		await confirm(wizard, evolveForm({ quest: "", weakness: "" }));
+		await confirm(wizard, evolveForm({ weakness: "" }));
 
 		expect(ui.notifications.warn).not.toHaveBeenCalled();
 		expect(theme.update).toHaveBeenCalledTimes(1);
@@ -203,6 +230,96 @@ describe("Evolve: the theme carries on", () => {
 			{ theme: "Pathfinder", actor: "Gerrin" },
 		);
 		format.mockRestore();
+	});
+});
+
+describe("Evolve: a Milestone renews the theme", () => {
+	it("restores its scratched tags, the title tag included", async () => {
+		const theme = fakeTheme();
+		theme.effects[0].system.isScratched = true;
+		theme.effects[1].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
+			{ _id: "Wanderer-title", "system.isScratched": false },
+			{ _id: "Wanderer-p0", "system.isScratched": false },
+		]);
+	});
+
+	it("restores them only once the Evolve is done", async () => {
+		const theme = fakeTheme();
+		theme.effects[1].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		const unscratch =
+			theme.updateEmbeddedDocuments.mock.invocationCallOrder.at(-1);
+		expect(unscratch).toBeGreaterThan(theme.update.mock.invocationCallOrder[0]);
+	});
+
+	it("restores the Milestone theme's scratched tags when an Expand is done", async () => {
+		const theme = fakeTheme();
+		theme.effects[1].system.isScratched = true;
+		const target = fakeTheme({ name: "Drifter" });
+		const { wizard } = wizardOn(theme, { others: [target] });
+
+		await confirm(wizard, {
+			mode: "expand",
+			expandTarget: "Drifter",
+			thisQuest: "A new road",
+			name: "Pathfinder",
+			themebook: "New Book",
+			level: "adventure",
+			quest: "Find the way",
+			weakness: "Reckless",
+		});
+
+		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
+			{ _id: "Wanderer-p0", "system.isScratched": false },
+		]);
+		expect(
+			theme.updateEmbeddedDocuments.mock.invocationCallOrder[0],
+		).toBeGreaterThan(target.update.mock.invocationCallOrder[0]);
+	});
+});
+
+describe("Evolve: a new themebook brings its description", () => {
+	it("takes the description of a themebook dropped on the wizard", async () => {
+		const theme = fakeTheme();
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "New Book");
+
+		await confirm(wizard, evolveForm());
+
+		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
+			"<p>Of roads.</p>",
+		);
+	});
+
+	// Dropping the book the theme already has, say to change only its Might,
+	// must not overwrite the description the player wrote.
+	it("keeps the description when the dropped themebook is the theme's own", async () => {
+		const theme = fakeTheme();
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "Old Book");
+
+		await confirm(
+			wizard,
+			evolveForm({ themebook: "Old Book", level: "adventure" }),
+		);
+
+		expect(theme.update.mock.calls[0][0]).not.toHaveProperty(
+			"system.description",
+		);
 	});
 });
 
@@ -436,6 +553,16 @@ describe("Evolve: what it refuses", () => {
 			"LITM.Ui.evolution_title_must_change",
 		));
 
+	// p.190: Evolve revises the theme's Quest.
+	it("a blank Quest", () =>
+		refused(evolveForm({ quest: "  " }), "LITM.Ui.evolution_quest_required"));
+
+	it("the Quest it already has, whatever its case", () =>
+		refused(
+			evolveForm({ quest: " OLD QUEST " }),
+			"LITM.Ui.evolution_quest_must_change",
+		));
+
 	it("the same themebook and the same Might", () =>
 		refused(
 			evolveForm({ themebook: "Old Book", level: "origin" }),
@@ -463,6 +590,18 @@ describe("Expand: the theme stays and another is replaced", () => {
 		return { theme, target, wizard, actor };
 	};
 
+	it("refuses to keep the theme's Quest unchanged", async () => {
+		const { theme, target, wizard } = setup();
+
+		await confirm(wizard, expandForm({ thisQuest: " old QUEST " }));
+
+		expect(ui.notifications.warn).toHaveBeenCalledWith(
+			"LITM.Ui.evolution_expand_quest_required",
+		);
+		expect(theme.update).not.toHaveBeenCalled();
+		expect(target.update).not.toHaveBeenCalled();
+	});
+
 	it("resets the theme's Milestone, rewrites its Quest and keeps the rest", async () => {
 		const { theme, wizard } = setup();
 
@@ -479,18 +618,20 @@ describe("Expand: the theme stays and another is replaced", () => {
 
 	it("replaces the chosen theme with a nascent one", async () => {
 		const { target, wizard } = setup({ power: 3, weakness: 2 });
+		await dropBook(wizard, "Old Book");
 
-		await confirm(wizard, expandForm());
+		await confirm(wizard, expandForm({ themebook: "Old Book" }));
 
 		expect(target.update).toHaveBeenCalledWith(
 			expect.objectContaining({
 				name: "Pathfinder",
-				"system.themebook": "New Book",
+				"system.themebook": "Old Book",
 				"system.level": "adventure",
 				"system.quest.description": "Find the way",
 				"system.specialImprovements": [],
 				"system.nascentImprovements": 2,
 				"system.nascentPending": 0,
+				"system.description": "<p>Of roads.</p>",
 			}),
 		);
 		// Only its title tag is left, and the one new weakness tag is added.
