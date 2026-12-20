@@ -48,8 +48,9 @@ export async function wipeNonTitleTagEffects(theme, { onDeleted } = {}) {
 }
 
 /**
- * Unscratch every scratched tag on the theme, as a Milestone evolution
- * does. No-op when none is scratched.
+ * Unscratch every scratched tag on the theme, for a theme that starts new
+ * (Replace, p.192: "Create a new nascent theme"). Evolve and Expand keep
+ * their tags as they are. No-op when none is scratched.
  * @param {Item} theme
  */
 export async function restoreScratchedTags(theme) {
