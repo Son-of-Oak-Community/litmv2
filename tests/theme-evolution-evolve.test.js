@@ -233,8 +233,10 @@ describe("Evolve: the theme carries on", () => {
 	});
 });
 
-describe("Evolve: a Milestone renews the theme", () => {
-	it("restores its scratched tags, the title tag included", async () => {
+// Core Book p.190: Evolve and Expand change the theme; none of their steps
+// recovers a scratched tag. Only a replaced theme starts unscratched (p.192).
+describe("Evolve and Expand keep scratched tags as they are", () => {
+	it("leaves an evolved theme's scratched tags scratched", async () => {
 		const theme = fakeTheme();
 		theme.effects[0].system.isScratched = true;
 		theme.effects[1].system.isScratched = true;
@@ -245,28 +247,13 @@ describe("Evolve: a Milestone renews the theme", () => {
 			evolveForm({ themebook: "Old Book", level: "adventure" }),
 		);
 
-		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
-			{ _id: "Wanderer-title", "system.isScratched": false },
-			{ _id: "Wanderer-p0", "system.isScratched": false },
-		]);
+		const unscratches = theme.updateEmbeddedDocuments.mock.calls
+			.flatMap(([, updates]) => updates ?? [])
+			.filter((u) => u["system.isScratched"] === false);
+		expect(unscratches).toEqual([]);
 	});
 
-	it("restores them only once the Evolve is done", async () => {
-		const theme = fakeTheme();
-		theme.effects[1].system.isScratched = true;
-		const { wizard } = wizardOn(theme);
-
-		await confirm(
-			wizard,
-			evolveForm({ themebook: "Old Book", level: "adventure" }),
-		);
-
-		const unscratch =
-			theme.updateEmbeddedDocuments.mock.invocationCallOrder.at(-1);
-		expect(unscratch).toBeGreaterThan(theme.update.mock.invocationCallOrder[0]);
-	});
-
-	it("restores the Milestone theme's scratched tags when an Expand is done", async () => {
+	it("leaves the Milestone theme's scratched tags scratched on an Expand", async () => {
 		const theme = fakeTheme();
 		theme.effects[1].system.isScratched = true;
 		const target = fakeTheme({ name: "Drifter" });
@@ -283,31 +270,54 @@ describe("Evolve: a Milestone renews the theme", () => {
 			weakness: "Reckless",
 		});
 
-		expect(theme.updateEmbeddedDocuments).toHaveBeenCalledWith("ActiveEffect", [
-			{ _id: "Wanderer-p0", "system.isScratched": false },
-		]);
-		expect(
-			theme.updateEmbeddedDocuments.mock.invocationCallOrder[0],
-		).toBeGreaterThan(target.update.mock.invocationCallOrder[0]);
+		expect(theme.updateEmbeddedDocuments).not.toHaveBeenCalled();
+		expect(target.update).toHaveBeenCalledWith(
+			expect.objectContaining({ "system.themebook": "New Book" }),
+		);
 	});
 });
 
-describe("Evolve: a new themebook brings its description", () => {
-	it("takes the description of a themebook dropped on the wizard", async () => {
+describe("Replace from the form starts a new theme", () => {
+	it("takes the dropped book's description and starts unscratched", async () => {
+		const theme = fakeTheme();
+		theme.effects[0].system.isScratched = true;
+		const { wizard } = wizardOn(theme);
+		await dropBook(wizard, "New Book");
+
+		await confirm(wizard, {
+			mode: "replace",
+			name: "Pathfinder",
+			themebook: "New Book",
+			level: "origin",
+			quest: "Find the way",
+			weakness: "Reckless",
+		});
+
+		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
+			"<p>Of roads.</p>",
+		);
+		const unscratches = theme.updateEmbeddedDocuments.mock.calls
+			.flatMap(([, updates]) => updates ?? [])
+			.filter((u) => u["system.isScratched"] === false);
+		expect(unscratches.map((u) => u._id)).toContain("Wanderer-title");
+	});
+});
+
+describe("Evolve keeps the description the player wrote", () => {
+	it("keeps it when another themebook is dropped on the wizard", async () => {
 		const theme = fakeTheme();
 		const { wizard } = wizardOn(theme);
 		await dropBook(wizard, "New Book");
 
 		await confirm(wizard, evolveForm());
 
-		expect(theme.update.mock.calls[0][0]["system.description"]).toBe(
-			"<p>Of roads.</p>",
+		expect(theme.update.mock.calls[0][0]["system.themebook"]).toBe("New Book");
+		expect(theme.update.mock.calls[0][0]).not.toHaveProperty(
+			"system.description",
 		);
 	});
 
-	// Dropping the book the theme already has, say to change only its Might,
-	// must not overwrite the description the player wrote.
-	it("keeps the description when the dropped themebook is the theme's own", async () => {
+	it("keeps it when the dropped themebook is the theme's own", async () => {
 		const theme = fakeTheme();
 		const { wizard } = wizardOn(theme);
 		await dropBook(wizard, "Old Book");

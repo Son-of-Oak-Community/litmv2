@@ -46,7 +46,6 @@ import {
 import {
 	kitTagEffects,
 	kitThemeUpdate,
-	restoreScratchedTags,
 	wipeNonTitleTagEffects,
 } from "./theme-template.js";
 
@@ -276,9 +275,6 @@ async function applyExpansion({
 		oldName: targetTheme.name,
 		newWeakness,
 	});
-
-	// 3) The Expand is finished: the Milestone theme's scratched tags return.
-	await restoreScratchedTags(currentTheme);
 }
 
 /**
@@ -522,9 +518,6 @@ async function applyTransformation({
 	if (promiseGained > 0) {
 		await applyPromiseToActor(actor, promiseGained);
 	}
-
-	// The Evolve is finished: its scratched tags return.
-	if (mode === "evolve") await restoreScratchedTags(theme);
 
 	Hooks.callAll("litm.themeAdvanced", actor, theme, {
 		...update,
@@ -875,7 +868,7 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 			milestoneFull &&
 			otherThemes.length > 0;
 
-		// Replace is the Abandon path (p.190): offered only once Abandon is full.
+		// Replace is the Abandon path (p.192): offered only once Abandon is full.
 		const modeOptions = [{ value: "evolve", label: t("LITM.Ui.evolve_theme") }];
 		if (abandonFull) {
 			modeOptions.push({ value: "replace", label: t("LITM.Ui.replace_theme") });
@@ -967,6 +960,9 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 	 * @returns {Promise<boolean>} True once the theme was replaced
 	 */
 	async #replaceWithKit(item) {
+		// Open on any track, Milestone alone included: under Inexorable Failure
+		// (p.190) "you may choose to either evolve the Quest's theme or replace
+		// it", and dropping a kit is the way to replace when Abandon isn't full.
 		const actor = getActor(this);
 		const theme = getTheme(this);
 		if (!actor || !theme) return false;
@@ -1109,12 +1105,12 @@ export class ThemeEvolutionWizard extends foundry.applications.api.HandlebarsApp
 		const newThemebook = `${fd.themebook ?? ""}`.trim();
 		const newLevel = `${fd.level ?? ""}`.trim();
 		const newQuest = `${fd.quest ?? ""}`;
-		// An Evolve keeps the theme, so re-dropping its own book keeps the
-		// description the player wrote; Replace and Expand make a new theme.
+		// An Evolve keeps the theme ("it changes, but you have a choice of
+		// keeping some aspects", p.190), so it keeps the description the player
+		// wrote whatever book it moves to. Replace and Expand make a new theme
+		// and take the dropped book's description.
 		const newDescription =
-			this.#book &&
-			this.#book.name === newThemebook &&
-			!(mode === "evolve" && newThemebook === (theme.system?.themebook ?? ""))
+			mode !== "evolve" && this.#book && this.#book.name === newThemebook
 				? (this.#book.system?.description ?? "")
 				: undefined;
 
