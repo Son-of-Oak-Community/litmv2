@@ -3818,8 +3818,11 @@ section.standard-form.litm-theme-browser-body {
 }
 
 /* Invoked by the action this Reaction follows (p.162): reads as locked, but
-   stays clickable — selecting it asks first. */
-.litm--roll-dialog-tag.is-used-in-action:not(.is-selected) {
+   stays clickable — selecting it asks first. Read off the live checkbox:
+   the row's classes only change when the window renders. */
+.litm--roll-dialog-tag.is-used-in-action:not(
+	:has(litm-super-checkbox[value]:not([value=""]))
+) {
 	opacity: 0.6;
 }
 
@@ -10517,8 +10520,9 @@ body.theme-dark
 	}
 
 	/* It can't be picked, so no box to pick it with; the space stays so it
-	   lines up with the rows above and below. */
-	& > litm-super-checkbox {
+	   lines up with the rows above and below. One picked before it was
+	   scratched still counts, and its box says how. */
+	& > litm-super-checkbox:is(:not([value]), [value=""]) {
 		visibility: hidden;
 	}
 }

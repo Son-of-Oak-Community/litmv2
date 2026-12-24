@@ -59,44 +59,44 @@ export class SuperCheckbox extends AdoptedStyleSheetMixin(HTMLElement) {
 				}
 			}
 
-			&[data-state="negative"] {
+			/* The − and + are cut out of a box as large as the diamond's inside.
+			   Drawn as thin centred lines they sat a third of a pixel off: a
+			   box's place is rounded before it is rotated, a clip's is not. */
+			&:is([data-state="negative"], [data-state="positive"]) {
+				--arm: 0.325em;
+				--half: 0.05em;
 				background-color: transparent;
+
+				&::before {
+					content: none;
+				}
+
 				&::after {
-					width: 0.62em;
-					height: 0;
-					border-radius: 0;
-					border-top: 0.12em solid currentColor;
-					background-color: transparent;
+					width: 100%;
+					height: 100%;
+					background-color: currentColor;
 					box-shadow: none;
 					rotate: -45deg;
 					scale: 1;
+					clip-path: inset(calc(50% - var(--half)) calc(50% - var(--arm)));
 				}
 			}
 
-			&[data-state="positive"] {
-				background-color: transparent;
-				&::before {
-					content: "";
-					width: 0.65em;
-					height: 0;
-					border-radius: 0;
-					border-top: 0.12em solid currentColor;
-					background-color: transparent;
-					box-shadow: none;
-					rotate: -45deg;
-					scale: 1;
-				}
-				&::after {
-					content: "";
-					width: 0.65em;
-					height: 0;
-					border-radius: 0;
-					border-top: 0.12em solid currentColor;
-					background-color: transparent;
-					box-shadow: none;
-					rotate: 45deg;
-					scale: 1;
-				}
+			&[data-state="positive"]::after {
+				clip-path: polygon(
+					calc(50% - var(--arm)) calc(50% - var(--half)),
+					calc(50% - var(--half)) calc(50% - var(--half)),
+					calc(50% - var(--half)) calc(50% - var(--arm)),
+					calc(50% + var(--half)) calc(50% - var(--arm)),
+					calc(50% + var(--half)) calc(50% - var(--half)),
+					calc(50% + var(--arm)) calc(50% - var(--half)),
+					calc(50% + var(--arm)) calc(50% + var(--half)),
+					calc(50% + var(--half)) calc(50% + var(--half)),
+					calc(50% + var(--half)) calc(50% + var(--arm)),
+					calc(50% - var(--half)) calc(50% + var(--arm)),
+					calc(50% - var(--half)) calc(50% + var(--half)),
+					calc(50% - var(--arm)) calc(50% + var(--half))
+				);
 			}
 
 			&[data-state="scratched"] {
