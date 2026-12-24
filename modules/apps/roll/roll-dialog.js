@@ -769,6 +769,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 				? this.#calledMove()
 				: "quick";
 			this.#moveBeforeSacrifice = null;
+			this.#endReaction();
 			// As `setType`: Secret Grace never outlives the Sacrifice.
 			this.#sacrificeBonus = 0;
 			this.updatePresence(true).catch(console.error);
@@ -784,20 +785,47 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	 * menu can pre-target the inflicted status/tag. Net-new dialog state.
 	 */
 	setMitigation(context) {
+		this.#endReaction();
 		this.#mitigation = context || null;
-		this.#confirmedReuse.clear();
-		this.#reuseGeneration++;
+		this.#dropUsedPicks();
 		if (this.rendered) this.render();
+	}
+
+	/**
+	 * Forget the Reaction: what it reacts to, the action's tags, and which of
+	 * them the roller confirmed. Every way out of a Reaction goes through here,
+	 * so the next one never marks another action's tags.
+	 */
+	#endReaction() {
+		this.#mitigation = null;
+		this.#confirmedReuse.clear();
+		this.#dismissReuseQuestions();
+	}
+
+	/**
+	 * Tags the action invoked don't ride into its Reaction on an earlier pick;
+	 * picked again, they ask (p.162). The Narrator's invocations are theirs.
+	 */
+	#dropUsedPicks() {
+		let dropped = false;
+		for (const id of this.#usedInActionIds) {
+			const sel = this.getSelection(id);
+			if (!sel.state || sel.narrator || !this.#canModifyTag(sel, id)) continue;
+			this.setSelection(id, "");
+			dropped = true;
+		}
+		if (dropped) this.#dispatchUpdate();
 	}
 
 	/** Reaction tags the roller already confirmed reusing (this client only). */
 	#confirmedReuse = new Set();
 
-	/** Tags whose reuse confirm is open; a second click waits for it. */
-	#pendingReuse = new Set();
-
-	/** Bumped when a Reaction starts or the roll resets: a late OK is dropped. */
-	#reuseGeneration = 0;
+	/**
+	 * Open reuse questions by tag uuid; a second click waits for the first.
+	 * An answer counts only while its question is still in here.
+	 * @type {Map<string, {app: object|null}>}
+	 */
+	#reuseQuestions = new Map();
 
 	/** Tag uuids the action invoked; marked in its Reaction (p.162). */
 	get #usedInActionIds() {
@@ -821,18 +849,29 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 	}
 
 	async #confirmReuse(id) {
-		if (this.#pendingReuse.has(id)) return false;
-		this.#pendingReuse.add(id);
-		const generation = this.#reuseGeneration;
+		if (this.#reuseQuestions.has(id)) return false;
+		const question = { app: null };
+		const isOpen = () => this.#reuseQuestions.get(id) === question;
+		this.#reuseQuestions.set(id, question);
+		let ok = false;
 		try {
-			return await this.#askReuse(id, generation);
+			ok = await this.#askReuse(id, (app) => {
+				question.app = app;
+				// Dismissed before it was on screen.
+				if (!isOpen()) app.close();
+			});
 		} finally {
-			this.#pendingReuse.delete(id);
+			// The Reaction may have been rolled, closed or left while asking.
+			if (isOpen()) this.#reuseQuestions.delete(id);
+			else ok = false;
 		}
+		if (!ok || this.type !== "mitigate") return false;
+		this.#confirmedReuse.add(id);
+		return true;
 	}
 
-	async #askReuse(id, generation) {
-		const ok = await foundry.applications.api.DialogV2.confirm({
+	#askReuse(id, onShown) {
+		return foundry.applications.api.DialogV2.confirm({
 			window: { title: t("LITM.Ui.reaction_double_dip_title") },
 			content: `<p>${game.i18n.format("LITM.Ui.reaction_double_dip_content", {
 				name: foundry.utils.escapeHTML(
@@ -841,12 +880,15 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 			})}</p>`,
 			no: { default: true },
 			rejectClose: false,
+			render: (_event, app) => onShown(app),
 		});
-		// The Reaction may have been rolled, reset or switched while asking.
-		if (!ok || generation !== this.#reuseGeneration || this.type !== "mitigate")
-			return false;
-		this.#confirmedReuse.add(id);
-		return true;
+	}
+
+	/** Close the open reuse questions; an OK already on its way picks nothing. */
+	#dismissReuseQuestions() {
+		const questions = [...this.#reuseQuestions.values()];
+		this.#reuseQuestions.clear();
+		for (const { app } of questions) app?.close();
 	}
 
 	/** @returns {{narratorUserId: string, narratorName: string}|null} */
@@ -980,10 +1022,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.type = !type || type === "sacrifice" ? "quick" : type;
 		this.#sacrificeThemeId = null;
 		this.#sacrificeStatusName = "";
-		this.#mitigation = null;
-		// A confirm still open from the last Reaction must not pick in this call.
-		this.#reuseGeneration++;
-		this.#confirmedReuse.clear();
+		this.#endReaction();
 		this.rollName = title || "";
 		this.#actionUuid = actionUuid || null;
 		this.#actionDoc = null;
@@ -1038,12 +1077,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// Mitigation context only makes sense for a reaction; drop it when the
 		// player switches away so no stale "Reacting to…" banner survives.
 		// A Sacrifice set aside for now keeps it, to go back to.
-		if (type !== "mitigate" && type !== "sacrifice") {
-			this.#mitigation = null;
-			// A confirm still open for it must not pick once the move is back.
-			this.#reuseGeneration++;
-			this.#confirmedReuse.clear();
-		}
+		if (type === "sacrifice") this.#dismissReuseQuestions();
+		else if (type !== "mitigate") this.#endReaction();
 		// Likewise the sojourn bonus belongs to a camp action only.
 		if (type !== "campAction") {
 			this.#sojournBonus = 0;
@@ -1081,6 +1116,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#sojournBonus = Math.max(0, Number(sojournBonus) || 0);
 		this.#campPeriod = Number.isInteger(period) ? period : null;
 		this.#cachedTotalPower = null;
+		this.#endReaction();
 		this.type = "campAction";
 		if (this.rendered) this.render();
 		// Viewers' Power totals include the bonus too.
@@ -2400,9 +2436,7 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		this.#actionDoc = null;
 		this.#sojournBonus = 0;
 		this.#campPeriod = null;
-		this.#mitigation = null;
-		this.#reuseGeneration++;
-		this.#confirmedReuse.clear();
+		this.#endReaction();
 		this.#narratorCall = null;
 		this.#participantIds = [];
 		this.rollName = "";
@@ -2497,8 +2531,13 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 		// A camp action closed without rolling it is over: the next roll from
 		// this window (an Action, a tag click) must be an ordinary one, not a
 		// camp action with its move bar locked. One sent for approval stays.
-		if (wasOwner && !options?.submitted && !preserveAuthority)
+		// So is a Reaction: the next one answers something else.
+		if (wasOwner && !options?.submitted && !preserveAuthority) {
 			this.#leaveCampAction();
+			this.#endReaction();
+		}
+		// No question outlives the window it was asked from.
+		this.#dismissReuseQuestions();
 		// Release local authority immediately; closing an abandoned call must
 		// not depend on the latency or success of its presence flag update.
 		// Moderation suspends the same draft rather than abandoning it.

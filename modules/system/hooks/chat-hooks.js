@@ -285,7 +285,7 @@ async function _handleReact(target, message) {
 	const context =
 		message?.getFlag?.("litmv2", "consequence") ??
 		reactionContextFromRoll(message?.rolls?.[0]?.litm);
-	if (context) dialog.setMitigation(context);
+	dialog.setMitigation(context);
 	if (typeof sheet.renderRollDialog === "function") sheet.renderRollDialog();
 	else if (!dialog.rendered) dialog.render(true);
 }
