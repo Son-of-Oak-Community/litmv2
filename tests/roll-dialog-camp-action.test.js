@@ -188,6 +188,29 @@ describe("spending half instead of rolling a camp action", () => {
 });
 
 describe("a player's camp action", () => {
+	const requireApproval = (on) => {
+		game.settings.get = vi.fn((_scope, key) =>
+			key === "require_roll_approval" ? on : undefined,
+		);
+	};
+	beforeEach(() => requireApproval(true));
+
+	it("spends half straight away when the table does not require approval", async () => {
+		requireApproval(false);
+		const dialog = make();
+		dialog.close = vi.fn(async () => {});
+		dialog._createModerationRequest = vi.fn(async () => {});
+		dialog.setSelection(powerTag("a"), "positive", "player");
+		dialog.setCampAction({ sojournBonus: 0 });
+
+		await spendHalf(dialog);
+
+		expect(dialog._createModerationRequest).not.toHaveBeenCalled();
+		expect(spendPower.opened).toEqual([
+			expect.objectContaining({ actorId: "hero", power: 1, campAction: true }),
+		]);
+	});
+
 	it("asks the Narrator before spending half, and spends nothing yet", async () => {
 		const dialog = make();
 		dialog.close = vi.fn(async () => {});

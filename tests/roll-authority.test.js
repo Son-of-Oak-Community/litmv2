@@ -191,17 +191,21 @@ describe("requiresRollApproval", () => {
 		expect(requiresRollApproval()).toBe(false);
 	});
 
-	it("always asks the Narrator for a player's camp action", () => {
+	// Filip, 2026-12-20: a camp action follows the table's setting.
+	it("asks about a player's camp action only when the table requires approval", () => {
+		expect(
+			requiresRollApproval({ requireApproval: false, type: "campAction" }),
+		).toBe(false);
+		expect(
+			requiresRollApproval({ requireApproval: true, type: "campAction" }),
+		).toBe(true);
 		expect(
 			requiresRollApproval({
-				isGM: false,
-				requireApproval: false,
+				isGM: true,
+				requireApproval: true,
 				type: "campAction",
 			}),
-		).toBe(true);
-		expect(requiresRollApproval({ isGM: true, type: "campAction" })).toBe(
-			false,
-		);
+		).toBe(false);
 	});
 });
 

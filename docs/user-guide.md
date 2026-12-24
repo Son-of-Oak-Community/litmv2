@@ -259,9 +259,11 @@ Fellowship) opens a camp or sojourn for everyone:
    recovered in Period 1 can be invoked in Period 2; Reflect applies at Pack
    Up. Cancelling the camp puts any Rest taken back, and the tags camp actions
    burned, used up, made, recovered or scratched (statuses they changed stay,
-   and the Narrator is told which). A Camp Action is
-   a Detailed roll, always sent to the Narrator for approval, and can be
-   rolled once; spending half its Power instead of rolling also uses it up.
+   and the Narrator is told which). If the Narrator moves on before choosing
+   what a Rest restores, the camp asks first. A Camp Action is a Detailed
+   roll (you can push it, and a Miss brings Consequences), sent to the
+   Narrator for approval when the table requires approval, and can be rolled
+   once; spending half its Power instead of rolling also uses it up.
    The Narrator can change a camp action already made, after a confirmation:
    what it did to tags is put back, and the Hero can make it again.
 3. **Pack up** — each Hero ticks the backpack tags they keep; the rest are

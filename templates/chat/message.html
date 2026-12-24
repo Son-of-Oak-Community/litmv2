@@ -43,7 +43,7 @@
 			{{/if}}
 		</div>
 
-		{{#if (and isOwner (eq outcome.label 'success') (eq type 'tracked'))}}
+		{{#if (and isOwner (eq outcome.label 'success') (or (eq type 'tracked') (eq type 'campAction')))}}
 		<div class="roll-hints flexcol">
 			<p class="litm--dice-roll-subtle">{{localize 'LITM.Ui.roll_tracked_success'}}</p>
 		</div>
@@ -57,7 +57,8 @@
 
 	{{#if isOwner}}
 	<footer class="dice-footer flexrow">
-		{{#if (and (eq outcome.label 'success') (or (eq type 'tracked') (eq type 'quick')))}}
+		{{!-- A camp action is Detailed (it has Power): it pushes like a tracked roll. --}}
+		{{#if (and (eq outcome.label 'success') (or (eq type 'tracked') (eq type 'quick') (eq type 'campAction')))}}
 		<button type="button" class="noflex" data-click="push-roll">
 			<i class="fas fa-arrow-up" aria-hidden="true"></i> {{localize 'LITM.Ui.push_roll'}}
 		</button>

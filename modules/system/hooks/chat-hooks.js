@@ -416,11 +416,13 @@ async function _renderActionPanel(app, element) {
 	// Consequences are dealt on any Quick or Tracked roll that Misses
 	// ("consequences") or lands a Success-with-Consequences ("snc") — including
 	// a pushed clean Success, which resolves to "snc" (Core Book p.151, p.158).
-	// A clean Success carries none. Reactions are pre-roll mitigation, and
-	// Sacrifice/Camp rolls run their own flows, so none surface this button.
+	// A clean Success carries none. A camp action rolled risks Consequences
+	// like any Detailed action ("You may roll for the action and risk
+	// Consequences"). Reactions are pre-roll mitigation, and a Sacrifice runs
+	// its own flow, so neither surfaces this button.
 	const roll = app.rolls?.[0];
 	const type = roll?.litm?.type;
-	if (type !== "quick" && type !== "tracked") return;
+	if (!["quick", "tracked", "campAction"].includes(type)) return;
 	const outcome = roll?.outcome?.label;
 	if (outcome !== "consequences" && outcome !== "snc") return;
 
@@ -645,10 +647,13 @@ function _attachContextMenuToRollMessage() {
 		// Add context menu option to change roll types
 		const createTypeChange = (type) => {
 			const label = `${t("LITM.Ui.change_roll_type")}: ${t(`LITM.Ui.roll_${type}`)}`;
+			// A camp action's card keeps its type: its spends are logged for the
+			// camp's undo and default to the backpack only as `campAction`.
 			const isVisible = (li) => {
 				return (
 					!!li.querySelector(".litm.dice-roll[data-type]") &&
-					!li.querySelector(`[data-type='${type}']`)
+					!li.querySelector(`[data-type='${type}']`) &&
+					!li.querySelector("[data-type='campAction']")
 				);
 			};
 			const handler = async (_event, li) => {

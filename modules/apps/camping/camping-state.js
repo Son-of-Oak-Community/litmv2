@@ -80,10 +80,11 @@ export function defaultHeroState() {
 		// until they unpress it; cleared whenever the step changes.
 		ready: false,
 		// Effect ids of backpack story tags the player has chosen to keep.
-		// Default empty: the book treats camp/sojourn as the moment to expire
-		// most story tags ("the hero is only supposed to select 1 before
-		// packing up unless they create new ones through camp action"). On
-		// Pack Up, any backpack story tag NOT in this list gets scratched.
+		// Default empty: the book treats camp/sojourn as the moment story tags
+		// expire ("To keep the benefits of expired story tags going forward,
+		// you must recreate them, either during your camping or sojourn, or
+		// later"). On Pack Up, any backpack story tag NOT in this list gets
+		// scratched.
 		backpackKept: [],
 		activities: Array.from({ length: PERIOD_COUNT }, defaultActivity),
 		// Fellowship Quality Time: each hero picks AT MOST ONE of three mutually
@@ -429,6 +430,30 @@ export function periodsToApply(state) {
 		const ix = order.indexOf(`period${p + 1}`);
 		return ix !== -1 && ix < at && !applied.includes(p);
 	});
+}
+
+/**
+ * Heroes resting in a period the step change to `to` applies, with nothing
+ * chosen for that Rest yet: no status to expire or reduce, no tag to recover.
+ * Which statuses expire is the Narrator's call (Core Book, Rest), and once
+ * applied the Rest is locked, so moving on would settle it empty.
+ * @returns {string[]} Hero ids
+ */
+export function unfinishedRestHeroIds(state, to) {
+	const periods = periodsToApply({ ...state, activeStep: to });
+	const ids = [];
+	for (const [heroId, hero] of Object.entries(state?.heroStates ?? {})) {
+		const empty = periods.some((p) => {
+			const slot = hero?.activities?.[p];
+			return (
+				slot?.activity === "rest" &&
+				!Object.keys(slot.restChoices ?? {}).length &&
+				!(slot.restRecoverTagIds ?? []).length
+			);
+		});
+		if (empty) ids.push(heroId);
+	}
+	return ids;
 }
 
 /**

@@ -407,6 +407,38 @@ describe("mark-improve", () => {
 	});
 });
 
+describe("roll card context menu: Change roll type", () => {
+	function typeEntries() {
+		registerChatHooks();
+		const [, callback] = Hooks.on.mock.calls.find(
+			([name]) => name === "getChatMessageContextOptions",
+		);
+		const options = [];
+		callback(null, options);
+		return options.filter((o) =>
+			o.label.startsWith("LITM.Ui.change_roll_type"),
+		);
+	}
+
+	// A camp action's spends are logged for the camp's undo only as
+	// `campAction`; retyping its card would quietly drop that.
+	it("is not offered on a camp action's card", () => {
+		const card = (type) =>
+			fakeElement({
+				one: {
+					".litm.dice-roll[data-type]": {},
+					[`[data-type='${type}']`]: {},
+					"[data-type='campAction']": type === "campAction" ? {} : null,
+				},
+			});
+
+		const entries = typeEntries();
+		expect(entries).toHaveLength(3);
+		expect(entries.some((e) => e.visible(card("quick")))).toBe(true);
+		expect(entries.some((e) => e.visible(card("campAction")))).toBe(false);
+	});
+});
+
 describe("roll card context menu: Change roll values", () => {
 	/** The entry `registerChatHooks` adds to a chat message's context menu. */
 	function changeRollValues() {

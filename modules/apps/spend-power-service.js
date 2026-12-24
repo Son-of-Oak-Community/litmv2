@@ -99,7 +99,7 @@ export async function applySpendIntent(actor, intent, results = []) {
 
 			switch (opt.kind) {
 				case "statusPicker": {
-					const { power, bodyLines } = await _applyStatusPicker(
+					const { power, bodyLines, publicNames } = await _applyStatusPicker(
 						actor,
 						opt,
 						messageId,
@@ -110,6 +110,7 @@ export async function applySpendIntent(actor, intent, results = []) {
 						optionId: opt.optionId,
 						power,
 						bodyLines,
+						publicNames,
 					});
 					break;
 				}
@@ -453,6 +454,8 @@ async function _handleApplySuccessAsGM({
 async function _applyStatusPicker(actor, opt, messageId, charge) {
 	const { reductions, cost } = opt;
 	const bodyLines = [];
+	// Read while the effect still exists: a reduction to nothing deletes it.
+	const publicNames = [];
 	let paidTiers = 0;
 	for (const { effectId, name, actorId, actorUuid, tiers } of reductions) {
 		const owner =
@@ -490,7 +493,9 @@ async function _applyStatusPicker(actor, opt, messageId, charge) {
 		// ({{{body}}} in chat/spend-power.html) to every client — escape both,
 		// as the sibling _applyDefault path already does.
 		const esc = foundry.utils.escapeHTML;
-		const safeName = esc(_publicEffectName(effect, name));
+		const publicName = _publicEffectName(effect, name);
+		publicNames.push(publicName);
+		const safeName = esc(publicName);
 		const label =
 			owner === actor
 				? safeName
@@ -501,7 +506,7 @@ async function _applyStatusPicker(actor, opt, messageId, charge) {
 				: `<em>${t("LITM.Ui.removed")}</em>`;
 		bodyLines.push(`<span>${label}-${oldTier} &rarr; ${after}</span>`);
 	}
-	return { power: cost * paidTiers, bodyLines };
+	return { power: cost * paidTiers, bodyLines, publicNames };
 }
 
 /**
@@ -724,7 +729,7 @@ function _publicEffectName(effect, name) {
  * @param {object[]} results  What `applySpendIntent` returned
  * @returns {object[]}
  */
-export function spendUndo(intent, results) {
+export function spendUndo(intent, results, actor = null) {
 	const entries = [];
 	for (const result of results ?? []) {
 		for (const { uuid, name } of result.created ?? [])
@@ -740,9 +745,23 @@ export function spendUndo(intent, results) {
 		}
 		if (!result.power) continue;
 		const opt = intent.options.find((o) => o.optionId === result.optionId);
+		// The log sits in the scene flag every player reads: a hidden status
+		// is named as the card names it, read before the spend could delete
+		// it. Without that record, a status that no longer resolves stays
+		// unnamed rather than risk a hidden one's name.
+		const reducedName = (r) => {
+			const owner =
+				r.actorId || r.actorUuid
+					? _resolveActor(r.actorUuid, r.actorId)
+					: actor;
+			const effect = owner ? resolveEffect(r.effectId, owner) : null;
+			return effect
+				? _publicEffectName(effect, r.name)
+				: t("LITM.Ui.roll_concealed_tag");
+		};
 		const names =
 			result.kind === "statusPicker"
-				? opt?.reductions?.map((r) => r.name)
+				? (result.publicNames ?? opt?.reductions?.map(reducedName))
 				: result.optionId === "inflict_status" && opt?.targetActorId
 					? opt?.entries?.map((e) => e.name)
 					: [];
