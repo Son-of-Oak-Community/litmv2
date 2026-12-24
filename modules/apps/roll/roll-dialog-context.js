@@ -161,12 +161,14 @@ export function rollLookClass(look) {
  * @param {boolean} opts.isOwner   Whether the viewer owns the rolling actor
  * @param {Set<string>} [opts.positiveSuggestedIds]  Tag ids the linked action suggests as helpful
  * @param {Set<string>} [opts.negativeSuggestedIds]  Tag ids the linked action suggests as hindering
+ * @param {Set<string>} [opts.usedInActionIds]  Tag uuids the action invoked; a Reaction marks them (p.162)
  * @returns {(tag: object) => object}
  */
 export function makeTagDecorator({
 	isOwner,
 	positiveSuggestedIds = new Set(),
 	negativeSuggestedIds = new Set(),
+	usedInActionIds = new Set(),
 	actableActorIds = null,
 }) {
 	const currentUserId = game.user.id;
@@ -246,6 +248,8 @@ export function makeTagDecorator({
 					: undefined,
 			isPositiveSuggestion: positiveSuggestedIds.has(tagId),
 			isNegativeSuggestion: negativeSuggestedIds.has(tagId),
+			// Not locked: the roller may still pick it, after a confirm.
+			isUsedInAction: usedInActionIds.has(tag.uuid ?? tagId),
 			// Hidden by itself, or with its actor's sidebar column.
 			hiddenFromPlayers:
 				isGM &&
@@ -290,23 +294,27 @@ export function buildSceneStatusItems(getSelection) {
  * @returns {object[]}
  */
 export function buildSceneStoryTagItems(getSelection) {
-	return (StoryTagsStore.tags ?? [])
-		.filter((tag) => tag.values.every((v) => !v))
-		.map((tag) => {
-			const sel = getSelection(tag.uuid) ?? {};
-			return {
-				...tag,
-				type: "story_tag",
-				actorName: null,
-				actorImg: null,
-				state: sel.state || "",
-				contributorId: sel.contributorId || null,
-				narrator: sel.narrator,
-				states: tag.isSingleUse
-					? ",positive,negative"
-					: ",positive,negative,scratched",
-			};
-		});
+	return (
+		(StoryTagsStore.tags ?? [])
+			// A scratched scene tag is out of play: not listed, in either look.
+			// A pick scratched mid-roll still counts, as a footer chip.
+			.filter((tag) => tag.values.every((v) => !v) && !tag.isScratched)
+			.map((tag) => {
+				const sel = getSelection(tag.uuid) ?? {};
+				return {
+					...tag,
+					type: "story_tag",
+					actorName: null,
+					actorImg: null,
+					state: sel.state || "",
+					contributorId: sel.contributorId || null,
+					narrator: sel.narrator,
+					states: tag.isSingleUse
+						? ",positive,negative"
+						: ",positive,negative,scratched",
+				};
+			})
+	);
 }
 
 /**
