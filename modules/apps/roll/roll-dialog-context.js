@@ -297,8 +297,13 @@ export function buildSceneStoryTagItems(getSelection) {
 	return (
 		(StoryTagsStore.tags ?? [])
 			// A scratched scene tag is out of play: not listed, in either look.
-			// A pick scratched mid-roll still counts, as a footer chip.
-			.filter((tag) => tag.values.every((v) => !v) && !tag.isScratched)
+			// One picked before it was scratched still counts, so its row stays
+			// to account for the Power.
+			.filter(
+				(tag) =>
+					tag.values.every((v) => !v) &&
+					(!tag.isScratched || !!getSelection(tag.uuid)?.state),
+			)
 			.map((tag) => {
 				const sel = getSelection(tag.uuid) ?? {};
 				return {

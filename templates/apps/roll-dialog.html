@@ -1,6 +1,7 @@
 {{!-- Tag rows of one group. Cards drops the title tag (the plaque names it);
-     Classic drops a tag that cannot be invoked. --}}
-{{#*inline "tagRows"}}{{#each tags as |tag|}}{{#unless (or (and @root.isCardsLook tag.system.isTitleTag) (and (not @root.isCardsLook) tag.isUnavailable))}}{{> "systems/litmv2/templates/partials/roll-tag.html" tag=tag}}{{/unless}}{{/each}}{{/inline}}
+     Classic drops a tag that cannot be invoked, unless it was picked before
+     it was scratched: it still counts. --}}
+{{#*inline "tagRows"}}{{#each tags as |tag|}}{{#unless (or (and @root.isCardsLook tag.system.isTitleTag) (and (not @root.isCardsLook) tag.isUnavailable (not tag.state)))}}{{> "systems/litmv2/templates/partials/roll-tag.html" tag=tag}}{{/unless}}{{/each}}{{/inline}}
 {{#*inline "roll-tab"}}
 <a class="item {{tab.cssClass}}" data-action="tab" data-group="{{group}}" data-tab="{{tab.id}}">
 	{{#if tab.actorImg}}<img src="{{tab.actorImg}}" alt="" />{{else if tab.icon}}<i class="{{tab.icon}}" aria-hidden="true"></i>{{/if}}

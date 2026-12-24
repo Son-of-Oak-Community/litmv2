@@ -793,8 +793,8 @@ export class LitmRollDialog extends foundry.applications.api.HandlebarsApplicati
 
 	/**
 	 * Forget the Reaction: what it reacts to, the action's tags, and which of
-	 * them the roller confirmed. Every way out of a Reaction goes through here,
-	 * so the next one never marks another action's tags.
+	 * them the roller confirmed. Every way this client leaves a Reaction goes
+	 * through here, so the next one never marks another action's tags.
 	 */
 	#endReaction() {
 		this.#mitigation = null;

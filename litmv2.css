@@ -10520,8 +10520,9 @@ body.theme-dark
 	}
 
 	/* It can't be picked, so no box to pick it with; the space stays so it
-	   lines up with the rows above and below. */
-	& > litm-super-checkbox {
+	   lines up with the rows above and below. One picked before it was
+	   scratched still counts, and its box says how. */
+	& > litm-super-checkbox:is(:not([value]), [value=""]) {
 		visibility: hidden;
 	}
 }
